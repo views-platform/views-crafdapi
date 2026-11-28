@@ -1,5 +1,10 @@
 # Class Intent Contracts README
 
+> **Suspended on 2026-11-28 (maintainer's decision, issue #294).** The contracts in this folder
+> are not maintained and are not a source of truth. Several already describe code that has
+> changed or is gone. Read the code and its tests. Do not write new contracts and do not update
+> these; they are kept as history until this kind of governance is thought through again.
+
 This directory contains **Intent Contracts** as defined in ADR-006.
 
 An Intent Contract is a human-readable, unambiguous declaration of:
