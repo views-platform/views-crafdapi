@@ -132,9 +132,9 @@ than the freshness limit (45 days).
 - **When our reader key is renewed** (once a year, `PARTNER_KEYS.md`), update the `X-API-Key`
   header in `crafdapi — forecast health` the same day, before the old key expires, and repeat the
   curl check in section 2.
-- **Once the forecast-health monitor is live** (and section 3 showed its alert arrives), the
-  GitHub job it replaces,
-  `.github/workflows/data-freshness.yml`, is deleted (ADR-041, decision 3; story #214).
+- **The GitHub job this monitor replaces** (`.github/workflows/data-freshness.yml`) was removed on
+  2026-11-28, before the monitor was set up: it had been disabled since 2026-11-25 and its key
+  is no longer accepted. Until the monitor is live, nothing alerts on an old forecast.
 - **To move away from Better Stack:** create the same two checks in another tool (a URL that must
   answer, a URL whose body must contain `"status":"healthy"` with one request header), then delete
   these. Revoke the reader key stored at Better Stack and make a new one (ADR-041). The rule for
