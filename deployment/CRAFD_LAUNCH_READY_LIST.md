@@ -38,8 +38,8 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | A1 | The `crafd` table in `file_metadata` and the bucket `crafd_bucket` exist in the `crafdapi` project with every declared column. | — | C, S typed the key | a read-only listing with `publisher-2026-11` | done (2026-11-25: 13 of 13 columns, 3 indexes, 0 rows, bucket exists) |
-| A2 | views-pipeline-core moves the delivery's calls to the new Appwrite API (#603, #604) and releases. | now | PC | the release exists | not done |
-| A3 | views-postprocessing writes into the `crafdapi` project with `publisher-2026-11` (#327). | after A2 | PP | its tests and a dry run | not done |
+| A2 | views-pipeline-core moves the delivery's calls to the new Appwrite API (#603, #604) and releases. | now | PC | the release exists | done: views-pipeline-core 3.6.0 released; #603 and #604 closed (checked 2026-11-29) |
+| A3 | views-postprocessing writes into the `crafdapi` project with `publisher-2026-11` (#327). | after A2 | PP | its tests and a dry run | done: views-postprocessing 1.5.0 released; #327 closed 2026-11-27 (checked 2026-11-29; its dry run was not checked from here) |
 | A4 | views-models delivers a new `chrome_box` run (1,024 draws) into the `crafdapi` project (the run of 2026-11-12 was voided on the maintainer's decision; the models are run again and the new run's name is not known yet), together with the recorded deaths built at delivery from views-datafactory ≥ 1.18.1, and re-arms `deliveries/un_crafd.py` (#721). | after A3 | VM | a forecast manifest row and a `historical` row in `crafd` | not done |
 
 ## B. The new version serves it
@@ -53,7 +53,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run RUN_ID --expect-draws 1024`, where `RUN_ID` is the name of the run delivered in A4 (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | not done |
 | B5 | Served summaries match the delivered draws: `scripts/check_served_against_delivered.py` on a few delivered shards. | after B3 | C, S on the server | `ALL MATCH` | not done |
 | B6 | The first load is timed and its peak memory recorded (#180); a bulk download and slices timed (#228). | after B3 | C | the service log; `systemctl status` | not done |
-| B6a | The server has room for the delivery: at 1,024 draws the prepared data took 27 GB on the maintainer's computer (2026-11-29), plus about 3 GB of downloaded files. | before A4 | S | `df -h /home/views-crafdapi-deploy` shows at least 40 GB free | not done |
+| B6a | The server has room for the delivery: at 1,024 draws the prepared data took 27 GB on the maintainer's computer (2026-11-29), plus about 3 GB of downloaded files. | before A4 | S | `df -h /home/views-crafdapi-deploy` shows at least 40 GB free | done 2026-11-29: 214 GB free of 225 GB |
 | B7 | The memory cap fits the dedicated server. | — | — | `MemoryMax` in the unit file | done (24 GB of 32) |
 
 ## C. It is right, seen from another machine
@@ -77,7 +77,7 @@ E8 comes only after B0 and E2–E7; E4 only after B4, B5, C1, D1, D2, E2, E5 and
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | E2 | Better Stack: the liveness monitor renamed and its test alert received; the forecast-health monitor created with `partner-views-2026-11` and its test alert received (`deployment/MONITORING.md`). Check by hand that no monitor still sends an old key. | after B4 | S | alert emails received | not done |
-| E3 | The old GitHub freshness job is switched off at B1 (from then on its shared-project key is refused, so it would raise a false alarm every day): disable the workflow in GitHub Actions. The job's file was removed on 2026-11-28 (ahead of E2, on S's yes; it was already off). Its repository secret `APPWRITE_DATASTORE_API_KEY` is still to be deleted. | at B1 | S | no job and no secret | job removed 2026-11-28; secret not yet deleted |
+| E3 | The old GitHub freshness job is switched off at B1 (from then on its shared-project key is refused, so it would raise a false alarm every day): disable the workflow in GitHub Actions. The job's file was removed on 2026-11-28 (ahead of E2, on S's yes; it was already off). Its repository secret `APPWRITE_DATASTORE_API_KEY` is still to be deleted. | at B1 | S | no job and no secret | done: job removed 2026-11-28; secret deleted 2026-11-29 |
 | E4 | The partners, and the holder from B0, receive their keys by the written procedure (`deployment/PARTNER_KEYS.md`), only after the data is proved with our own key and it can be put back. | after B4, B5, C1, D1, D2, E2, E5 and E6 | S sends, C prepares | their first successful request | not done |
 | E5 | A dated reminder to renew every key in the table, and the sixth from E4, before they expire, with a named owner. | before keys | S | the reminder exists | not done |
 | E6 | crafdapi stopped on the FAO server; its old deploy key removed on GitHub. | now | S, C guides | `curl --resolve crafdapi.viewsforecasting.org:443:46.224.231.85 https://crafdapi.viewsforecasting.org/ping` must not answer 200 | done 2026-11-25: it answers 502; the old deploy key is deleted |
