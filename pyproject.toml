@@ -57,14 +57,12 @@ include = ["/src"]
 
 [tool.pytest.ini_options]
 markers = [
-    "integration: requires real Appwrite credentials (APPWRITE_* env vars)",
     "layer1_storage: Layer 1 — Storage I/O integration tests",
     "layer2_data: Layer 2 — Data processing, aggregation, statistics",
     "layer3_http: Layer 3 — HTTP API contract tests",
     "layer4_infra: Layer 4 — Infrastructure, SDK, cache, deployment",
     "layer5_audit: Layer 5 — Falsification, regression, coverage tracking",
 ]
-addopts = "-m 'not integration'"
 
 [tool.coverage.run]
 source = ["src/views_crafdapi"]

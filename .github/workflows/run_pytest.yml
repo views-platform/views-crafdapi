@@ -47,13 +47,9 @@ jobs:
       run: uv sync
 
     - name: Run tests
-      # Non-integration suite. Integration tests need live Appwrite credentials
-      # (APPWRITE_*) that CI does not hold; they are deselected by
-      # `addopts = "-m 'not integration'"` in pyproject.toml, made explicit here.
+      # The whole suite. No test needs a key or a network.
       # views-appwrite IS checked out above (for the D2 seam-contract binding, which then
-      # FAILS loud rather than skips — it reads $VIEWS_APPWRITE and $CI). The cross-repo
-      # falsification probes target OTHER siblings that are NOT checked out here, so they
-      # still auto-skip via the `requires_sibling_repos` marker (see TESTING.md).
+      # FAILS loud rather than skips — it reads $VIEWS_APPWRITE and $CI).
       # The suite is green-by-default: only a genuine failure should fail this
       # job (xfail/skip are expected). `-ra` surfaces skip/xfail reasons in the log.
       # Coverage is reported as a NON-BLOCKING signal — there is deliberately no
@@ -61,7 +57,7 @@ jobs:
       env:
         VIEWS_APPWRITE: ${{ github.workspace }}/_siblings/views-appwrite
       run: >-
-        uv run pytest tests/ -m "not integration" -ra
+        uv run pytest tests/ -ra
         --cov=src/views_crafdapi --cov-report=term-missing --cov-report=xml
 
     - name: Coverage summary
