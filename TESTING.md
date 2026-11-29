@@ -20,7 +20,7 @@ The red/beige/green column is the ADR-005 taxonomy (adversarial / realistic-misu
 
 ## Default run shape
 
-`uv run pytest` runs every test. None needs a key or a network:
+`uv run pytest` runs every test. None needs a key:
 
 ```
 1521 passed, 4 skipped, 0 failed

@@ -47,7 +47,7 @@ jobs:
       run: uv sync
 
     - name: Run tests
-      # The whole suite. No test needs a key or a network.
+      # The whole suite. No test needs a key.
       # views-appwrite IS checked out above (for the D2 seam-contract binding, which then
       # FAILS loud rather than skips — it reads $VIEWS_APPWRITE and $CI).
       # The suite is green-by-default: only a genuine failure should fail this
