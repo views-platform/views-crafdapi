@@ -59,8 +59,10 @@ recorded deaths), and the monitor would alarm from the start.
 5. **Check every:** 3 minutes. **SSL/TLS verification:** on. Same regions and recovery as the
    liveness monitor, but a **confirmation period of 10 minutes**: after every restart (each
    release) the service answers before its first load is done, and `/health` reads `degraded`
-   (`forecast_loaded: false`) for under a minute from the disk cache, a few minutes after a new
-   delivery. Without the delay, every release would send a false alarm.
+   (`forecast_loaded: false`) for under a minute from the disk cache. Without the delay, every
+   release would send a false alarm. (The very first delivery, with nothing loaded before it,
+   takes about an hour at 1,024 draws, far beyond this delay: expect the alarm then, see
+   `RELEASE_RUNBOOK.md` section 1.)
 6. **On-call / who to alert:** the same people as for liveness.
 7. **Name:** `crafdapi — forecast health`. Save.
 
