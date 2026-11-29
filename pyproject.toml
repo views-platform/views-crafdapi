@@ -1,6 +1,6 @@
 [project]
 name = "views-crafdapi"
-version = "0.8.1"
+version = "0.9.0"
 description = ""
 authors = [
     {name = "Dylan Pinheiro", email = "52908667+smellycloud@users.noreply.github.com"},
@@ -34,7 +34,7 @@ dependencies = [
     "requests>=2.32,<3",
     "pydantic>=2.9,<3",
     "filelock>=3.20.3",
-    # Runtime: the validated MAP/HDI estimator (tower_point/hdi_tower) + frame transport.
+    # Runtime: the summary functions and frame transport.
     "views-frames>=1.10.2,<2",
 ]
 
@@ -57,15 +57,12 @@ include = ["/src"]
 
 [tool.pytest.ini_options]
 markers = [
-    "integration: requires real Appwrite credentials (APPWRITE_* env vars)",
     "layer1_storage: Layer 1 — Storage I/O integration tests",
     "layer2_data: Layer 2 — Data processing, aggregation, statistics",
     "layer3_http: Layer 3 — HTTP API contract tests",
     "layer4_infra: Layer 4 — Infrastructure, SDK, cache, deployment",
     "layer5_audit: Layer 5 — Falsification, regression, coverage tracking",
-    "requires_sibling_repos(*repos): skip unless the named sibling repo directories exist under PLATFORM_ROOT (cross-repo falsification probes — see TESTING.md, register C-74)",
 ]
-addopts = "-m 'not integration'"
 
 [tool.coverage.run]
 source = ["src/views_crafdapi"]

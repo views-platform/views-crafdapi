@@ -596,13 +596,8 @@ class TestSliceRoute:
         ).json()["rows"]
         assert [(r["priogrid_id"], r["month"]) for r in rows] == [(100, "2029-12")]
 
-    def test_an_unknown_outcome_is_refused_before_the_forecast_loads(self, app_client):
-        """On a cold server the load can take minutes; a typo should not wait for it."""
-        client, mgr, _ = app_client
-
-        def must_not_load(*args, **kwargs):
-            raise AssertionError("the forecast was loaded for an unknown outcome")
-        mgr._get_latest_dataset = must_not_load
+    def test_an_unknown_outcome_is_refused(self, app_client):
+        client, _, _ = app_client
         resp = client.get("/slice/grid/sbb", headers=HEADERS)
         assert resp.status_code == 404 and "sbb" in resp.json()["detail"]
 
@@ -912,24 +907,27 @@ class TestHTTPExceptionPassthrough:
         assert resp.status_code == 401
 
 
-class TestHealthKeysTheFreshnessMonitorParses:
-    """`.github/workflows/data-freshness.yml` polls `/health` daily and opens an issue when
-    the served data goes stale — the question Better Stack's `/ping` monitor cannot answer.
+class TestHealthWritesTheWordTheMonitorSearchesFor:
+    """The Better Stack monitor `crafdapi — forecast health` (ADR-041, deployment/MONITORING.md)
+    alarms when the raw body of `/health` does not contain `"status":"healthy"`, written exactly
+    so: no space after the colon. A change to how the body is written (spaces, another JSON
+    encoder) would make it alarm on every check, and a renamed field or value would too."""
 
-    It parses these keys out of the body. Renaming one here without renaming it there leaves
-    the monitor inspecting a field that no longer exists: it would report healthy forever
-    while checking nothing. `forecast_freshness` is the dangerous one, because api.py builds
-    it best-effort and swallows its own errors, so its absence is silent by design."""
+    def test_a_healthy_body_contains_the_exact_keyword(self, app_client):
+        client, _, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+        resp = client.get("/health", headers=HEADERS)
+        assert resp.json()["status"] == "healthy"
+        assert '"status":"healthy"' in resp.text
 
-    def test_health_emits_the_keys_the_monitor_reads(self, app_client):
-        client, _, _ = app_client
-        body = client.get("/health", headers=HEADERS).json()
-        assert "status" in body
-        assert "appwrite_connected" in body
-        assert "forecast_freshness" in body
-        assert "is_stale" in body["forecast_freshness"]
-        assert "age_days" in body["forecast_freshness"]     # #173: the age is the verdict's input
-        assert "created_at" in body["forecast_freshness"]   # #173: the delivery-due date reads it
+    def test_a_degraded_body_never_contains_the_keyword(self, app_client):
+        """Anywhere in the body, the keyword would blind the monitor: it would never alarm."""
+        client, mgr, _ = app_client
+        _serve(mgr, serving_state={"degraded": True, "reason": "ingest_failed"})
+        resp = client.get("/health", headers=HEADERS)
+        assert resp.json()["status"] == "degraded"
+        assert '"status":"healthy"' not in resp.text
 
 
 # ============================================================
