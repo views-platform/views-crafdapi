@@ -3,6 +3,13 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## 2026-11-29 (release 0.9.0)
+
+- **The Python client downloads bulk files.** `client.download_bulk(level, outcome)` returns one
+  bulk file as a table; `client.download_bulk_to(level, outcome, path)` saves it. The notebooks use
+  them, so update the package before running a new notebook.
+- Nothing else changes for partners: the same routes, columns and keys.
+
 ## 2026-11-25 (release 0.8.0)
 
 - **Only keys for CRAF'd's own project work.** The service now checks every key against CRAF'd's
