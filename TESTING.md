@@ -8,29 +8,28 @@ The test suite has **1,295 tests across 103 files** (verified 2026-10-16 via `uv
 
 | Layer | Marker | Red/Beige/Green (ADR-005) | Tests | Proves |
 |-------|--------|---------------------------|-------|--------|
-| 1 — Storage I/O | `layer1_storage` + `integration` | Beige / Red | 30 | Files upload, download, round-trip byte-identical; metadata dedup; cache hit/miss; session auth; failure modes return `OperationResult(success=False)`. **Cannot** prove fetched data is correct/served correctly. |
+| 1 — Storage I/O | `layer1_storage` | Beige / Red | 30 | Files upload, download, round-trip byte-identical; metadata dedup; cache hit/miss; session auth; failure modes return `OperationResult(success=False)`. **Cannot** prove fetched data is correct/served correctly. |
 | 2 — Data Processing | `layer2_data` | Green / Beige | 427 | DataFrames validated; aggregation math; MAP/HDI statistics; format-detection cascade; the `forecast/` package (ingestion, frames, summarize, geography, aggregate, serialize, conformance). |
 | 3 — HTTP API Contract | `layer3_http` | Beige / Red | 128 | Endpoints exist, correct status codes, response shapes match contract, query parsing, auth, error→HTTP-code mapping. |
 | 4 — Infrastructure | `layer4_infra` | Green / Beige | 514 | SDK normalization, cache bounds, import safety, deployment config, model-config loading, disk-cache versioning + concurrency. |
 | 5 — Audit & Regression | `layer5_audit` | Red | 57 | Prior bugs stay fixed; documented gaps tracked; SDK-compat assumptions hold; the `test_falsify_*` falsification suite. |
 | *(unmarked)* | *(none)* | — | 139 | Tests without a layer marker — many `test_falsify_*` probes, `test_client`, `test_time`, `test_cache_isolation`, etc. See [Marker hygiene](#marker-hygiene). |
-| **Total** | | | **1,295** | of which **49 are deselected by default** (`integration`). |
+| **Total** | | | **1,295** | (counts in this table are from 2026-10-16; see the run below for today) |
 
 The red/beige/green column is the ADR-005 taxonomy (adversarial / realistic-misuse / supportive); the `layerN` markers are the operational selectors. See `docs/ADRs/active/005_testing_as_mandatory_critical_infrastructure.md` for the taxonomy definitions and the five named beige decision-support scenarios.
 
 ## Default run shape
 
-`uv run pytest` (which applies `addopts = "-m 'not integration'"`) is **green-by-default**:
+`uv run pytest` runs every test. None needs a key:
 
 ```
-1625 passed, 4 skipped, 16 deselected, 0 failed
+1521 passed, 4 skipped, 0 failed
 ```
 
-- **deselected (16):** the `integration` tests, which need a live Appwrite key (below). No job runs them.
 - **skipped (4):** tests whose required resource is absent (a cached file, views-pipeline-core installed, a tagged commit).
 - **expected to fail: none.** An open concern belongs in an issue, not in a test that cannot fail the build (#314).
 
-*Measured 2026-11-28 on the maintainer's computer.*
+*Measured 2026-11-29 on the maintainer's computer. Tests that called the real Appwrite were removed on that day (#316): nobody ran them, and the smoke test after each release checks the real service.*
 
 A **failure** (not xfail, not skip) is the only red signal that should ever stop a merge.
 
@@ -71,7 +70,6 @@ Use the **narrowest** marker that states *why* a test is not an ordinary green t
 | Marker | Meaning | Use when |
 |--------|---------|----------|
 | `@pytest.mark.layerN_*` | Which architectural layer the test belongs to (1–5). | Always — pick the layer by *what the test proves*, not what it imports. |
-| `@pytest.mark.integration` | Needs live Appwrite credentials. | The test makes real network calls to Appwrite. Deselected by default. |
 | `@pytest.mark.xfail(strict=False, reason=…)` | The test **documents a genuinely-open concern**; it is *expected to fail* until the concern is resolved. | The behaviour is wrong-but-tracked (cite the register C-xx). With `strict=False`, an unexpected pass (xpass) is tolerated. **Not** for environment problems — use `skip`/`requires_sibling_repos` for those. |
 | `pytest.skip(reason=…)` (in-body) | The test cannot run here because a **resource is absent**, or it is **superseded** by a better test. | A required file/data subdir is missing, or the assertion moved elsewhere. Prefer the declarative `requires_sibling_repos` marker over an ad-hoc in-body `skip` for whole-repo dependencies. |
 
@@ -94,27 +92,23 @@ Use the **narrowest** marker that states *why* a test is not an ordinary green t
 ## Running tests
 
 ```bash
-# All non-integration tests (default; green-by-default)
+# All tests
 uv run pytest
 
 # By layer
 uv run pytest -m layer2_data
-uv run pytest -m "layer3_http and not integration"
-
-# Integration tests (need APPWRITE_* env vars)
-uv run pytest -m integration
+uv run pytest -m layer3_http
 
 # Show why things were skipped/xfailed
 uv run pytest -rsx
 ```
 
-Integration tests require `APPWRITE_ENDPOINT`, `APPWRITE_CRAFD_PROJECT_ID`, `APPWRITE_CRAFD_BUCKET_ID`, `APPWRITE_METADATA_DATABASE_ID`, `APPWRITE_CRAFD_COLLECTION_ID`, and `CRAFD_KEY`. The key must be issued in the project `APPWRITE_CRAFD_PROJECT_ID` names (CRAF'd's own project since þing 04); a key from the shared project fails authentication there. They are excluded by default via `addopts = "-m 'not integration'"` in `pyproject.toml`.
 
 ### Verifying the counts
 
 ```bash
-# Total suite (incl. integration)
-uv run pytest --collect-only -q -o addopts="" | tail -1
+# Total suite
+uv run pytest --collect-only -q | tail -1
 
 # Per layer
 for m in layer1_storage layer2_data layer3_http layer4_infra layer5_audit; do
@@ -126,6 +120,5 @@ done
 
 1. Determine which layer your test belongs to based on what it *proves* (not what it imports).
 2. Add `pytestmark = pytest.mark.<layer_marker>` at module level.
-3. If the test requires live Appwrite, also add `pytest.mark.integration`.
 5. If it documents a known-open bug, use `@pytest.mark.xfail(strict=False, reason="… (register C-xx)")` — not `skip`.
 6. Do not remove a test file without understanding which layer it covers and what correctness property would be lost.
