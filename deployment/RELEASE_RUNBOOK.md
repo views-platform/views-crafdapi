@@ -224,7 +224,13 @@ is complete. Then check that the key-line count above prints `0`.
 Restart, then check the version. Both `version` and `deployed_tag` should name your tag. The
 service may answer `502` for a few seconds while it restarts. After a restart it loads the forecast
 by itself before answering data requests; until then those answer `503`. From the disk cache this
-takes under a minute; after a new delivery, a few minutes.
+takes under a minute. After a new delivery it takes much longer, and longer the more draws the
+forecast has. Measured on 2026-11-29 on the maintainer's computer, on a staged delivery with 1,024
+draws (`chrome_box_forecasting_20261102_112346`): 21 minutes to load, then 3, 2 and 11 minutes
+to build the country, admin-1 and grid bulk file of one outcome. With nine bulk files that is
+about an hour (estimated; not yet measured on the server). A later delivery does not interrupt
+service: the forecast already loaded is served until the new one is ready. Only the first
+delivery, with nothing loaded before it, means an hour of `503`.
 
 ```bash
 sudo systemctl restart views-crafdapi
