@@ -3,6 +3,13 @@
 Worked examples for the CRAF'd Forecast API — how to **call the service**, **visualize** what it
 returns, and **reproduce its analytics offline** on synthetic data.
 
+The notebooks have two uses. They are **examples**: copy a cell and adapt it to your own work. And
+they are a **first look at each new forecast**: several of them check the data as they go (that
+every month is there, that the totals add up from grid cells to regions to countries, that the
+forecast is the current one) and plot it, so that a person can judge whether it looks sound and
+see what has changed since last time. They are a starting point for that look, not a complete
+review. Add to them.
+
 The API serves a **global** forecast (every land PRIO-GRID cell worldwide) and global
 recorded deaths. `02` (section 2) maps the whole world for one month.
 
