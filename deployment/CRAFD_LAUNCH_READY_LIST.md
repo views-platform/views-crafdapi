@@ -68,7 +68,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | D1 | A rollback tried once between two releases that both read the `crafdapi` project: from C2's release back to B1's, and forward again. Rolling back to v0.7.0 is not a valid test: it reads the old shared project. | after C2, before keys | S on the server, C guides | `/version` names each tag; the smoke test passes on each | not done |
-| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | not done |
+| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | written 2026-11-30 (`RELEASE_RUNBOOK.md`, section 6); not yet tried; whether Hetzner backups are on is not known |
 
 ## E. Partners, monitors, and removing the old
 

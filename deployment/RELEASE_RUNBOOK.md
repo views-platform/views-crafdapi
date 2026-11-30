@@ -3,14 +3,15 @@
 *For the maintainer. crafdapi runs alone on its own server, as the `views-crafdapi` service on
 `127.0.0.1:8001`, behind nginx, at `https://crafdapi.viewsforecasting.org` (ADR-039).*
 
-This page covers six things:
+This page covers seven things:
 
 0. cutting a release (choosing the version, moving it to `main`, tagging it), on your own computer;
 1. releasing a new version onto the server;
 2. what to do when the API is down;
 3. what to do when it serves an old forecast;
 4. setting up a new server;
-5. adding or renewing the server's own read key.
+5. adding or renewing the server's own read key;
+6. what is gone, and how to bring the service back, when the server itself is lost.
 
 Nothing monthly is done by hand here. (A Better Stack monitor is to alert when the served
 forecast is old or incomplete: `deployment/MONITORING.md`; it is not set up yet, see item E2 of
@@ -436,3 +437,179 @@ request answers `503`.
 **Renewing it:** create a new key as in step 1, put it on the server as in step 2, restart, check,
 and only then delete the old key in the console.
 
+
+## 6. The server is lost: what is gone, and how to bring the service back
+
+This section is for the day the server itself is gone. Read it once now, while nothing is wrong,
+so that it is familiar on the day it is needed.
+
+**The most important thing first: no forecast is lost if the server dies.** The forecasts and the
+recorded deaths are not kept on the server. They are kept in CRAF'd's own Appwrite project. The
+server only holds a working copy that it prepared for itself, and it prepares that copy again, by
+itself, without anyone asking.
+
+**This section has never been tried.** It was written on 2026-11-30 from what the rest of this
+runbook says. Every duration in it is an estimate unless it says "measured". The first time
+someone follows it for real, or as a rehearsal, they should correct it here.
+
+### First, which situation is this?
+
+Three different things can look the same from the outside, because in all three the address
+`https://crafdapi.viewsforecasting.org` stops answering. Only the third one is what this section is
+about.
+
+1. **The service has stopped, but the server is fine.** You can still log in to the server with
+   `ssh`. This is the common case. Go to section 2, "The API is down". Do not rebuild anything.
+2. **The server does not answer, but it still exists.** You cannot log in, but the server is still
+   listed in the Hetzner console. It may be restarting after an update, or it may have hung. Open
+   the Hetzner console, look at the server's status and its graphs, and restart it from there if it
+   is stuck. When it comes back, the service starts by itself. Check it as in section 1. Do not
+   rebuild anything.
+3. **The server is gone for good.** It was deleted, its disk is destroyed, or it cannot be made to
+   start again. This is the situation the rest of this section describes.
+
+If you are not sure which one it is, treat it as number 1 or 2 first. Rebuilding takes hours, and
+it is the wrong answer to a service that only needs a restart.
+
+### What is kept where, and what happens to it
+
+The table lists everything the service needs in order to run. For each thing it says where the
+real copy lives, and what the loss of the server means for it.
+
+| What | Where the real copy lives | If the server is gone |
+|---|---|---|
+| The forecasts and the recorded deaths | CRAF'd's Appwrite project | Nothing is lost. The new server downloads them again by itself. |
+| The server's prepared copy of the forecast, and the bulk files | Only on the server, in `apis/un_crafd/cache` | Lost, and it does not matter. The service builds them again by itself after it starts. This is what takes the longest: see "How long it takes" below. |
+| The program itself | GitHub, as numbered releases | Nothing is lost. The new server fetches the release you name. |
+| The partners' keys | Appwrite | Nothing is lost, and nothing changes for partners. Their keys are checked against Appwrite, not against anything on the server. Once the service is back at the same address, every key works as before. No partner has to do anything. |
+| Our own reader key, used for testing | Appwrite, and Bitwarden | Nothing is lost. |
+| The server's own key, which it uses to read the forecast | In a file on the server, and in Bitwarden under the name `server-` plus year and month | The file is lost. Take the key from Bitwarden and install it again (section 5, step 2). If it is not in Bitwarden, make a new one (section 5, step 1) and delete the old one in the Appwrite console afterwards. |
+| The settings file, which names the Appwrite project, the storage and the table | Written by the setup script from the registry in views-appwrite | The file is lost, and it does not matter. The setup script writes it again. It holds no key. |
+| The key the server uses to fetch the program from GitHub (GitHub calls it a "deploy key") | Its secret half exists only on the server | Lost. The setup script makes a new one, and you add it on GitHub (section 4, step 3). Afterwards, delete the old one on GitHub, so that only the key of the living server remains. |
+| The web server's setup (nginx) | Only on the server, typed in by hand from section 4, step 6 | Lost. Type it in again; the whole text is in section 4. |
+| The certificate that makes `https` work | Only on the server, issued free of charge by Let's Encrypt | Lost. A new one is issued in a few minutes (section 4, step 7). Let's Encrypt limits how often the same certificate may be issued within one week, so do not repeat that step many times in a row if something else is wrong. |
+| The web address `crafdapi.viewsforecasting.org` | With whoever administers `viewsforecasting.org` | The address itself is not lost. But it points at the old server's number (its IP address). If the new server gets a different number, the administrator must change the record. **This is the one step that depends on another person.** |
+| The service's log files | Only on the server | Lost for good. If you later want to find out why the server died, the logs of its last hours will not be there. |
+| The alarms | At Better Stack, not on the server | Nothing is lost. (As of 2026-11-30 the alarm for an old forecast is not set up yet.) |
+
+In one sentence: the server holds nothing that cannot be made again, except its own log files.
+
+### What partners notice
+
+- **While the server is gone:** every request fails. Depending on the moment, a partner sees a
+  connection error or a timeout. There is no partial service.
+- **After the new server starts:** the service answers again at once on its two open routes,
+  `/ping` and `/version`. Every request for data answers `503` with the text "No forecast is
+  available right now. Try again later." until the forecast has been downloaded and prepared.
+- **After that:** everything is as before. The same keys, the same addresses, the same numbers.
+
+A partner whose own program retries after a `503` needs to do nothing at all. It is still kind,
+and expected, to tell partners what happened: see "Afterwards" below.
+
+### Two ways back
+
+**Way A: build a new server from nothing.** This always works, because everything needed is
+described in sections 4 and 5 and nothing on the old server is required. It is the way this
+section describes step by step.
+
+**Way B: restore the server from a Hetzner backup.** This is faster, because a restored server
+already contains the program, the settings, the server's own key, the web server's setup and the
+certificate. It is only possible if backups were switched on for the server **before** it was
+lost.
+
+> **Not known as of 2026-11-30: whether backups are switched on for this server.** Only the
+> maintainer can see this, in the Hetzner console: open the server and look under "Backups". Until
+> this line is replaced by "checked on <date>: on" or "checked on <date>: off", assume Way B is not
+> available and plan with Way A.
+
+Two things to confirm in Hetzner's own documentation before relying on Way B, because they decide
+whether it helps at all:
+
+- Whether a server's backups are deleted together with the server. If they are, a backup helps
+  when the disk is damaged, and does not help when the server was deleted by mistake. A
+  "snapshot", which Hetzner stores separately from the server, would survive a deletion.
+- Whether the new or restored server keeps the same number (IP address). If it does, the web
+  address keeps working and nobody else needs to be asked. If it does not, the address must be
+  changed as in step 2 below.
+
+A restored server holds the forecast copy of the night the backup was made. That is harmless: when
+the service starts, it looks in Appwrite, sees whether a newer forecast has been delivered, and
+loads it.
+
+### Way A, step by step
+
+Do the steps in this order. Each one names the section that holds the exact commands. As
+everywhere in this runbook: paste one line at a time.
+
+1. **Rent a new server at Hetzner.** The lost one was of the type CCX33, with 32 GB of memory and
+   a 225 GB disk, running Ubuntu, in the Nuremberg location. Take the same type. The memory matters:
+   the service is allowed to use up to 24 GB, and that allowance is written for a 32 GB server. The
+   disk matters less: a forecast with 1,024 draws needs about 30 GB of it.
+2. **Point the web address at the new server.** If the new server has a different number (IP
+   address) from the old one, ask the administrator of `viewsforecasting.org` to change the record
+   for `crafdapi.viewsforecasting.org` (section 4, step 1). Do this early, because it is the only
+   step where you wait for somebody else, and the change can take a while to reach everyone. You
+   can carry on with steps 3 to 6 while you wait.
+3. **Create the service's account and fetch the program** (section 4, steps 2 to 4). When the
+   setup script asks which release to install, name the release that was running. If you do not
+   remember which one that was, take the newest release listed on GitHub.
+4. **Install the service** (section 4, step 5). It is installed and not started yet.
+5. **Set up the web server** (section 4, step 6).
+6. **Install the server's own key** (section 5, step 2), with the key from Bitwarden.
+7. **Get the certificate** (section 4, step 7). This only works once step 2 has taken effect,
+   that is, once `dig +short crafdapi.viewsforecasting.org` prints the new server's number.
+8. **Start the service** (section 4, step 9).
+9. **Wait for the forecast to load.** Nobody has to do anything. The service finds the newest
+   forecast in Appwrite, downloads it and prepares it. During this time `/version` answers and data
+   requests answer `503`. To watch it:
+   ```bash
+   sudo journalctl -u views-crafdapi -f | grep "loader:"
+   ```
+   The line `loader: forecast ... and history ... are served` means it is done. Press Ctrl-C to
+   stop watching; that does not stop the service.
+10. **Check it** with the smoke test, exactly as after a release (section 1). Expect `ALL PASS`.
+
+### How long it takes
+
+Nobody has timed a rebuild. These are the pieces, so that you can judge the day yourself.
+
+| Piece | How long | How we know |
+|---|---|---|
+| Renting the server | a few minutes | estimate |
+| The change of the web address | from minutes to several hours | it depends on when the administrator answers, and on how long the old record is remembered by other computers |
+| Steps 3 to 8 | about one hour of work | the estimate at the top of section 4; not timed |
+| Downloading and preparing a forecast with 1,024 draws | about 20 minutes | measured on 2026-11-29 on the maintainer's computer: 21 minutes |
+| Building the nine bulk files | about 45 minutes | estimated from the same measurement: 3, 2 and 11 minutes for the three files of one outcome |
+
+Taken together: **expect about two to three hours from the moment you start until partners get
+data again, plus whatever time the change of the web address takes.** On the server the two last
+pieces may be faster or slower than on the maintainer's computer. Write the real numbers here after
+the first time.
+
+A forecast with fewer draws loads much faster. With 128 draws, the same two pieces took about two
+minutes and about three minutes.
+
+### Afterwards
+
+1. **Remove what belonged to the dead server.** On GitHub, delete the old deploy key (views-crafdapi
+   → Settings → Deploy keys). If you made a new server key instead of reusing the one from
+   Bitwarden, delete the old one in the Appwrite console.
+2. **Tell the partners.** One short message: when the service was unavailable, that no data was
+   lost or changed, and that they need to do nothing.
+3. **Correct this section.** Replace the estimates with what you measured, and add any step that
+   was missing. A recovery section that was true once is worth more than one that was only
+   reasoned out.
+4. **If you can, find out why the server was lost,** and write one line about it here. The server's
+   own logs are gone, so the Hetzner console's status page and any message from Hetzner are the
+   places to look.
+
+### What you can do today, so that the day is easier
+
+None of this is urgent. Each takes a few minutes.
+
+- **Look in Bitwarden for the server's own key** (`server-` plus year and month). If it is there,
+  step 6 above is one paste. If it is not, the recovery still works, with one more step.
+- **Look in the Hetzner console whether backups are on,** and replace the "not known" line above
+  with what you find.
+- **Know who administers `viewsforecasting.org`,** and how to reach them on a weekend. Step 2 above
+  is the only one you cannot do alone.
