@@ -19,8 +19,10 @@ forecast is old or incomplete: `deployment/MONITORING.md`; it is not set up yet,
 views-datafactory supplies the data, views-models runs the chain, the models are built on
 views-pipeline-core and each lives in its own repository (such as views-baseline or
 views-hydranet), and views-postprocessing (which may be renamed views-delivery) delivers the result
-into this API's storage. (As of 17 November 2026 that last step is not live yet: the delivery into
-CRAF'd's own Appwrite project is still being built in views-postprocessing.)
+into this API's storage. (As of 1 December 2026 that last step is not live yet. The parts it
+needs are built: views-postprocessing can write into CRAF'd's own Appwrite project since its
+release 1.5.0. What is missing is in views-models: the delivery is not switched on there, and no
+forecast has been produced for it yet. Until the first delivery, every data request answers `503`.)
 
 **Before the first partner key is handed out,** work through `deployment/CRAFD_LAUNCH_READY_LIST.md`.
 
