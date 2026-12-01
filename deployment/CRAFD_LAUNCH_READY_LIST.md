@@ -4,6 +4,38 @@
 follows the definition of done agreed on 2026-11-25. Each item says when it can be done, who
 does it, how to check it, and its status on the date shown. Re-check an item before ticking it.*
 
+## After the models have run: what happens here, and how to see it
+
+Nothing has to be done in this repository or on the server. This is what to expect.
+
+1. **Within five minutes of the delivery, the service finds it** and starts loading. It checks
+   CRAF'd's Appwrite project every five minutes by itself.
+2. **Then it needs time before data is served.** With 1,024 draws: about an hour (estimated from
+   a run on the maintainer's computer on 2026-11-29; not yet measured on the server). Until it is
+   ready, every data request answers `503`. That is expected, not a fault.
+3. **To watch it,** on the server:
+   ```bash
+   sudo journalctl -u views-crafdapi -f | grep "loader:"
+   ```
+   The line `loader: forecast ... and history ... are served` means it is ready. Ctrl-C stops the
+   watching, not the service.
+4. **To see whether data can be fetched,** from any computer, with our reader key
+   (`partner-views-...`, in Bitwarden) in the variable `CRAFD_KEY`:
+   ```bash
+   curl -s -H "X-API-Key: $CRAFD_KEY" https://crafdapi.viewsforecasting.org/health
+   ```
+   It should show `"status":"healthy"` and the delivered run's name in `served_run`. Then, in a
+   checkout of this repository, with the run's name and its number of draws:
+   ```bash
+   uv run python scripts/smoke.py --expect-run RUN_NAME --expect-draws 1024
+   ```
+   It should end with `ALL PASS`.
+5. **Then look at the data:** notebook `01_quickstart.ipynb`, from another computer.
+6. **If the log shows `metadata search raised ValidationError`,** the cause is described in issue
+   349, and it is not the delivery's fault.
+
+After that, the rest of this list (rows B4 onwards) leads to the partners getting their keys.
+
 **The rule:** CRAF'd runs from its own server (159.69.0.79) and reads only the `crafdapi` Appwrite
 project (`6af4d7fa00255ed9cc67`). Anything of CRAF'd's elsewhere (the shared project, the FAO
 server) is an error to remove, never a fallback.
@@ -20,7 +52,7 @@ Delivery*, ch. 10).
 **When:** **now**, **after A** (the forecast is delivered), **after B1** (the new version is on the
 server), **before keys** (before the first partner key goes out).
 
-**Status (2026-11-25):** *done*, *not done*, or *unknown*.
+**Status (2026-12-01):** *done*, *not done*, or *unknown*.
 
 ## The keys (in the `crafdapi` project, created by S on 2026-11-25)
 
@@ -38,21 +70,22 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | A1 | The `crafd` table in `file_metadata` and the bucket `crafd_bucket` exist in the `crafdapi` project with every declared column. | — | C, S typed the key | a read-only listing with `publisher-2026-11` | done (2026-11-25: 13 of 13 columns, 3 indexes, 0 rows, bucket exists) |
-| A2 | views-pipeline-core moves the delivery's calls to the new Appwrite API (#603, #604) and releases. | now | PC | the release exists | not done |
-| A3 | views-postprocessing writes into the `crafdapi` project with `publisher-2026-11` (#327). | after A2 | PP | its tests and a dry run | not done |
-| A4 | views-models delivers `chrome_box_forecasting_20261112_210150` (1,024 draws, views-datafactory 1.18.1) into the `crafdapi` project, together with the recorded deaths built at delivery from views-datafactory ≥ 1.18.1, and re-arms `deliveries/un_crafd.py` (#721). | after A3 | VM | a forecast manifest row and a `historical` row in `crafd` | not done |
+| A2 | views-pipeline-core moves the delivery's calls to the new Appwrite API (#603, #604) and releases. | now | PC | the release exists | done: views-pipeline-core 3.6.0 released; #603 and #604 closed (checked 2026-11-29) |
+| A3 | views-postprocessing writes into the `crafdapi` project with `publisher-2026-11` (#327). | after A2 | PP | its tests and a dry run | done: views-postprocessing 1.5.0 released; #327 closed 2026-11-27 (checked 2026-11-29; its dry run was not checked from here) |
+| A4 | views-models delivers a new `chrome_box` run (1,024 draws) into the `crafdapi` project (the run of 2026-11-12 was voided on the maintainer's decision; the models are run again and the new run's name is not known yet), together with the recorded deaths built at delivery from views-datafactory ≥ 1.18.1, and re-arms `deliveries/un_crafd.py` (#721). | after A3 | VM | a forecast manifest row and a `historical` row in `crafd` | not done |
 
 ## B. The new version serves it
 
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | B0 | The holder of `crafd-caller-read` (see Bitwarden) knows it stops working at B1, when the service starts accepting only `crafdapi` keys, and that their new key comes with E4, once the data is proved (from B1 until then they have no access). | before B1 | S, C drafts the message | they have been told | done 2026-11-25: S says nobody uses it, so no one to tell |
-| B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done 2026-11-25: v0.8.0 installed; key-line count 0; the new unit file installed |
+| B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done: v0.8.0 installed 2026-11-25 (key-line count 0; the new unit file installed); v0.9.0 installed 2026-11-29; the newest release is the one to check with `/version` |
 | B2 | The server key `server-2026-11` is installed (section 5). Its two scopes are proven only after A4, by B3's log lines (the row listing names the manifest; a file downloads): before a delivery, "nothing delivered" and "a missing scope" look the same in the log. | with B1 | S on the server, C guides | proven at B3 | installed 2026-11-25; the listing reaches the project and finds nothing (no delivery yet); proof at B3 |
-| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. | after A4 | — | the log names the manifest and a downloaded file | not done |
-| B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run chrome_box_forecasting_20261112_210150 --expect-draws 1024` (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | not done |
+| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files takes about an hour at 1,024 draws (estimated from a run on the maintainer's computer, 2026-11-29). | after A4 | — | the log names the manifest and a downloaded file | not done |
+| B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run RUN_ID --expect-draws 1024`, where `RUN_ID` is the name of the run delivered in A4 (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | not done |
 | B5 | Served summaries match the delivered draws: `scripts/check_served_against_delivered.py` on a few delivered shards. | after B3 | C, S on the server | `ALL MATCH` | not done |
 | B6 | The first load is timed and its peak memory recorded (#180); a bulk download and slices timed (#228). | after B3 | C | the service log; `systemctl status` | not done |
+| B6a | The server has room for the delivery: at 1,024 draws the prepared data took 27 GB on the maintainer's computer (2026-11-29), plus about 3 GB of downloaded files. | before A4 | S | `df -h /home/views-crafdapi-deploy` shows at least 40 GB free | done 2026-11-29: 214 GB free of 225 GB |
 | B7 | The memory cap fits the dedicated server. | — | — | `MemoryMax` in the unit file | done (24 GB of 32) |
 
 ## C. It is right, seen from another machine
@@ -67,7 +100,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | D1 | A rollback tried once between two releases that both read the `crafdapi` project: from C2's release back to B1's, and forward again. Rolling back to v0.7.0 is not a valid test: it reads the old shared project. | after C2, before keys | S on the server, C guides | `/version` names each tag; the smoke test passes on each | not done |
-| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | not done |
+| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | written 2026-11-30 (`RELEASE_RUNBOOK.md`, section 6); not yet tried; whether Hetzner backups are on is not known |
 
 ## E. Partners, monitors, and removing the old
 
@@ -76,7 +109,7 @@ E8 comes only after B0 and E2–E7; E4 only after B4, B5, C1, D1, D2, E2, E5 and
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | E2 | Better Stack: the liveness monitor renamed and its test alert received; the forecast-health monitor created with `partner-views-2026-11` and its test alert received (`deployment/MONITORING.md`). Check by hand that no monitor still sends an old key. | after B4 | S | alert emails received | not done |
-| E3 | The old GitHub freshness job is switched off at B1 (from then on its shared-project key is refused, so it would raise a false alarm every day): disable the workflow in GitHub Actions. The job's file was removed on 2026-11-28 (ahead of E2, on S's yes; it was already off). Its repository secret `APPWRITE_DATASTORE_API_KEY` is still to be deleted. | at B1 | S | no job and no secret | job removed 2026-11-28; secret not yet deleted |
+| E3 | The old GitHub freshness job is switched off at B1 (from then on its shared-project key is refused, so it would raise a false alarm every day): disable the workflow in GitHub Actions. The job's file was removed on 2026-11-28 (ahead of E2, on S's yes; it was already off). Its repository secret `APPWRITE_DATASTORE_API_KEY` is still to be deleted. | at B1 | S | no job and no secret | done: job removed 2026-11-28; secret deleted 2026-11-29 |
 | E4 | The partners, and the holder from B0, receive their keys by the written procedure (`deployment/PARTNER_KEYS.md`), only after the data is proved with our own key and it can be put back. | after B4, B5, C1, D1, D2, E2, E5 and E6 | S sends, C prepares | their first successful request | not done |
 | E5 | A dated reminder to renew every key in the table, and the sixth from E4, before they expire, with a named owner. | before keys | S | the reminder exists | not done |
 | E6 | crafdapi stopped on the FAO server; its old deploy key removed on GitHub. | now | S, C guides | `curl --resolve crafdapi.viewsforecasting.org:443:46.224.231.85 https://crafdapi.viewsforecasting.org/ping` must not answer 200 | done 2026-11-25: it answers 502; the old deploy key is deleted |
