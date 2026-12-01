@@ -4,6 +4,38 @@
 follows the definition of done agreed on 2026-11-25. Each item says when it can be done, who
 does it, how to check it, and its status on the date shown. Re-check an item before ticking it.*
 
+## After the models have run: what happens here, and how to see it
+
+Nothing has to be done in this repository or on the server. This is what to expect.
+
+1. **Within five minutes of the delivery, the service finds it** and starts loading. It checks
+   CRAF'd's Appwrite project every five minutes by itself.
+2. **Then it needs time before data is served.** With 1,024 draws: about an hour (estimated from
+   a run on the maintainer's computer on 2026-11-29; not yet measured on the server). Until it is
+   ready, every data request answers `503`. That is expected, not a fault.
+3. **To watch it,** on the server:
+   ```bash
+   sudo journalctl -u views-crafdapi -f | grep "loader:"
+   ```
+   The line `loader: forecast ... and history ... are served` means it is ready. Ctrl-C stops the
+   watching, not the service.
+4. **To see whether data can be fetched,** from any computer, with our reader key
+   (`partner-views-...`, in Bitwarden) in the variable `CRAFD_KEY`:
+   ```bash
+   curl -s -H "X-API-Key: $CRAFD_KEY" https://crafdapi.viewsforecasting.org/health
+   ```
+   It should show `"status":"healthy"` and the delivered run's name in `served_run`. Then, in a
+   checkout of this repository, with the run's name and its number of draws:
+   ```bash
+   uv run python scripts/smoke.py --expect-run RUN_NAME --expect-draws 1024
+   ```
+   It should end with `ALL PASS`.
+5. **Then look at the data:** notebook `01_quickstart.ipynb`, from another computer.
+6. **If the log shows `metadata search raised ValidationError`,** the cause is described in issue
+   349, and it is not the delivery's fault.
+
+After that, the rest of this list (rows B4 onwards) leads to the partners getting their keys.
+
 **The rule:** CRAF'd runs from its own server (159.69.0.79) and reads only the `crafdapi` Appwrite
 project (`6af4d7fa00255ed9cc67`). Anything of CRAF'd's elsewhere (the shared project, the FAO
 server) is an error to remove, never a fallback.
@@ -20,7 +52,7 @@ Delivery*, ch. 10).
 **When:** **now**, **after A** (the forecast is delivered), **after B1** (the new version is on the
 server), **before keys** (before the first partner key goes out).
 
-**Status (2026-11-25):** *done*, *not done*, or *unknown*.
+**Status (2026-12-01):** *done*, *not done*, or *unknown*.
 
 ## The keys (in the `crafdapi` project, created by S on 2026-11-25)
 
@@ -47,7 +79,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | B0 | The holder of `crafd-caller-read` (see Bitwarden) knows it stops working at B1, when the service starts accepting only `crafdapi` keys, and that their new key comes with E4, once the data is proved (from B1 until then they have no access). | before B1 | S, C drafts the message | they have been told | done 2026-11-25: S says nobody uses it, so no one to tell |
-| B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done 2026-11-25: v0.8.0 installed; key-line count 0; the new unit file installed |
+| B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done: v0.8.0 installed 2026-11-25 (key-line count 0; the new unit file installed); v0.9.0 installed 2026-11-29; the newest release is the one to check with `/version` |
 | B2 | The server key `server-2026-11` is installed (section 5). Its two scopes are proven only after A4, by B3's log lines (the row listing names the manifest; a file downloads): before a delivery, "nothing delivered" and "a missing scope" look the same in the log. | with B1 | S on the server, C guides | proven at B3 | installed 2026-11-25; the listing reaches the project and finds nothing (no delivery yet); proof at B3 |
 | B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files takes about an hour at 1,024 draws (estimated from a run on the maintainer's computer, 2026-11-29). | after A4 | — | the log names the manifest and a downloaded file | not done |
 | B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run RUN_ID --expect-draws 1024`, where `RUN_ID` is the name of the run delivered in A4 (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | not done |
