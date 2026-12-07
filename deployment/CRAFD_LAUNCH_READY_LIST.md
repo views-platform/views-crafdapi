@@ -10,8 +10,8 @@ Nothing has to be done in this repository or on the server. This is what to expe
 
 1. **Within five minutes of the delivery, the service finds it** and starts loading. It checks
    CRAF'd's Appwrite project every five minutes by itself.
-2. **Then it needs time before data is served.** With 1,024 draws: about an hour (estimated from
-   a run on the maintainer's computer on 2026-11-29; not yet measured on the server). Until it is
+2. **Then it needs time before data is served.** With 1,024 draws: about 16 minutes (measured on
+   the server for the first delivery, 2026-12-01: found 13:41:00, served 13:56:36). Until it is
    ready, every data request answers `503`. That is expected, not a fault.
 3. **To watch it,** on the server:
    ```bash
@@ -56,9 +56,8 @@ server), **before keys** (before the first partner key goes out).
 
 **Where it stands on 2026-12-07.** The first clean forecast was delivered on 2026-12-01 and is
 served; both alarms exist and the forecast alarm was tested. What remains before the first partner
-key (E4): the loading time read from the server's log (B6), the notebook outputs in a release
-(C2), one rollback and one recovery tried (D1, D2), and the renewal reminder (E5). B4 and B5 passed
-on 2026-12-07.
+key (E4): the recovery section tried once (D2) and the renewal reminder (E5). B4, B5, B6, C2 and
+D1 were done on 2026-12-07.
 
 ## The keys (in the `crafdapi` project, created by S on 2026-11-25)
 
@@ -87,10 +86,10 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | B0 | The holder of `crafd-caller-read` (see Bitwarden) knows it stops working at B1, when the service starts accepting only `crafdapi` keys, and that their new key comes with E4, once the data is proved (from B1 until then they have no access). | before B1 | S, C drafts the message | they have been told | done 2026-11-25: S says nobody uses it, so no one to tell |
 | B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done: v0.8.0 installed 2026-11-25 (key-line count 0; the new unit file installed); v0.9.0 installed 2026-11-29; the newest release is the one to check with `/version` |
 | B2 | The server key `server-2026-11` is installed (section 5). Its two scopes are proven only after A4, by B3's log lines (the row listing names the manifest; a file downloads): before a delivery, "nothing delivered" and "a missing scope" look the same in the log. | with B1 | S on the server, C guides | proven at B3 | done 2026-12-01: both scopes proven by the first load: the listing found the delivery (`rows.read`) and its files were downloaded (`files.read`), because the run is served (checked) |
-| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files takes about an hour at 1,024 draws (estimated from a run on the maintainer's computer, 2026-11-29). | after A4 | — | the log names the manifest and a downloaded file | done 2026-12-01: the service found and loaded the delivery by itself; delivered about 13:45 UTC, served when checked at about 16:20 UTC. The exact time it took was not read from the server log (B6) |
+| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files took about 16 minutes at 1,024 draws (measured on the server, 2026-12-01). | after A4 | — | the log names the manifest and a downloaded file | done 2026-12-01: the service found and loaded the delivery by itself; delivered about 13:45 UTC, served when checked at about 16:20 UTC. The exact time it took was not read from the server log (B6) |
 | B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run RUN_ID --expect-draws 1024`, where `RUN_ID` is the name of the run delivered in A4 (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | done 2026-12-07: `ALL PASS`, 11 of 11, run from the maintainer's computer against the live service with `partner-views-2026-11`, `--expect-tag v0.9.1 --expect-run chrome_box_forecasting_20261201_044415 --expect-draws 1024` (checked) |
 | B5 | Served summaries match the delivered draws: `scripts/check_served_against_delivered.py` on a few delivered shards. | after B3 | C, S on the server | `ALL MATCH` | done 2026-12-07: `ALL MATCH` on 9 shards (first, middle and last forecast month for sb, ns and os); largest relative gap 1.0e-07, draws equal. Run from the maintainer's computer against the live service, on the delivery's files staged in views-models, which match the delivery's manifest checksums 108 of 108 (checked) |
-| B6 | The first load is timed and its peak memory recorded (#180); a bulk download and slices timed (#228). | after B3 | C | the service log; `systemctl status` | not done |
+| B6 | The first load is timed and its peak memory recorded (#180); a bulk download and slices timed (#228). | after B3 | C | the service log; `systemctl status` | done 2026-12-07, from the server's log: the first delivery was found at 13:41:00 on 2026-12-01 and served at 13:56:36 (about 16 minutes); the service's memory peaked at 16.6 GB of its 24 GB limit. A bulk download and slices were timed by the smoke test (a repeat forecast slice 1.2 s); #228 stays open for a fuller measurement |
 | B6a | The server has room for the delivery: at 1,024 draws the prepared data took 27 GB on the maintainer's computer (2026-11-29), plus about 3 GB of downloaded files. | before A4 | S | `df -h /home/views-crafdapi-deploy` shows at least 40 GB free | done 2026-11-29: 214 GB free of 225 GB |
 | B7 | The memory cap fits the dedicated server. | — | — | `MemoryMax` in the unit file | done (24 GB of 32) |
 
@@ -99,13 +98,13 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | C1 | From another machine, notebooks 01 and 02 run against the live service with `partner-views-2026-11` and `CRAFD_EXPECTED_RUN` / `CRAFD_EXPECTED_DRAWS` set: every check in section 4 of 01 passes, and the maps in 02 (world, Nigeria, Ukraine) look right. | after B4 | S | the notebooks' own output | done 2026-12-01: the maintainer ran the notebooks against the live service from his own computer, with the reader key; maps and checks seen (screenshots) |
-| C2 | The executed notebooks are stored with their outputs and released as the next PATCH version. | after C1 | C | the notebooks on GitHub show outputs | partly: notebooks 01 and 02 run against the live service on 2026-12-07 and stored with their outputs; to be released as the next PATCH version |
+| C2 | The executed notebooks are stored with their outputs and released as the next PATCH version. | after C1 | C | the notebooks on GitHub show outputs | done 2026-12-07: notebooks 01 and 02 stored with their outputs and released in v0.9.2 |
 
 ## D. It can be put back
 
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
-| D1 | A rollback tried once between two releases that both read the `crafdapi` project: from C2's release back to B1's, and forward again. Rolling back to v0.7.0 is not a valid test: it reads the old shared project. | after C2, before keys | S on the server, C guides | `/version` names each tag; the smoke test passes on each | not done |
+| D1 | A rollback tried once between two releases that both read the `crafdapi` project: from C2's release back to B1's, and forward again. Rolling back to v0.7.0 is not a valid test: it reads the old shared project. | after C2, before keys | S on the server, C guides | `/version` names each tag; the smoke test passes on each | done 2026-12-07: v0.9.2 installed, rolled back to v0.9.1 and forward to v0.9.2 again; each time `/version` named the tag, the forecast was served again within about a minute, and the smoke test passed (`ALL PASS`) on v0.9.1 and v0.9.2 |
 | D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | written 2026-11-30 (`RELEASE_RUNBOOK.md`, section 6); not yet tried; whether Hetzner backups are on is not known |
 
 ## E. Partners, monitors, and removing the old
