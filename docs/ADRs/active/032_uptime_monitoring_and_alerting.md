@@ -1,6 +1,6 @@
 # ADR-032: Uptime Monitoring and Alerting for the Live API
 
-**Status:** Accepted
+**Status:** Accepted. Gate G3 (alerts to more than one person) amended for now by ADR-045 (2026-12-07): no second recipient until governance names one.
 **Date:** 2026-07-20
 **Deciders:** Simon (PRIO), Claude Code
 **Consulted:** register C-85 (no production monitoring), C-79 (infra/endpoint exposure), ADR-022 (deployment), ADR-008 (observability & explicit failure); the 2026-06-29 outage post-mortem; a `/falsify` audit of the tool choice and an 8-perspective expert review (both 2026-07-20)

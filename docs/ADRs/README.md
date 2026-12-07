@@ -129,6 +129,9 @@ These must comply with the constitutional ADRs above.
 - **[ADR-044](active/044_the_service_loads_the_forecast_itself.md)** — The service loads the forecast itself, with a read key of its own  
   The server holds its own read key (`crafdapi-server`: `files.read`, `rows.read`, one year, kept in a file of its own) and loads each new delivery in the background, building the bulk files before switching requests to it. Partner keys only decide who gets in (checked, remembered one minute). Every answer names the month the forecast was made in.
 
+- **[ADR-045](active/045_alerts_go_to_one_mailbox.md)** — crafdapi's alerts go to one mailbox, from two Better Stack monitors, with no second recipient for now  
+  Not yet read and accepted by the maintainer. crafdapi is in service; every alert goes to one mailbox used only for alerts, the Better Stack account's address; no second recipient for now (amends ADR-032 G3); two monitors, `views-crafdapi - answers` on `/ping` and `views-crafdapi - forecast current` on `/health` with our reader key; no GitHub job raises alarms or holds a key (extends ADR-041).
+
 ---
 
 ## Recommended Adoption Order
