@@ -56,8 +56,8 @@ server), **before keys** (before the first partner key goes out).
 
 **Where it stands on 2026-12-07.** The first clean forecast was delivered on 2026-12-01 and is
 served; both alarms exist and the forecast alarm was tested. What remains before the first partner
-key (E4): the recovery section tried once (D2) and the renewal reminder (E5). B4, B5, B6, C2 and
-D1 were done on 2026-12-07.
+key (E4): only the recovery section tried once (D2, tracked in issue #367). B4, B5, B6, C2, D1 and
+E5 were done on 2026-12-07.
 
 ## The keys (in the `crafdapi` project, created by S on 2026-11-25)
 
@@ -105,7 +105,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
 | D1 | A rollback tried once between two releases that both read the `crafdapi` project: from C2's release back to B1's, and forward again. Rolling back to v0.7.0 is not a valid test: it reads the old shared project. | after C2, before keys | S on the server, C guides | `/version` names each tag; the smoke test passes on each | done 2026-12-07: v0.9.2 installed, rolled back to v0.9.1 and forward to v0.9.2 again; each time `/version` named the tag, the forecast was served again within about a minute, and the smoke test passed (`ALL PASS`) on v0.9.1 and v0.9.2 |
-| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | written 2026-11-30 (`RELEASE_RUNBOOK.md`, section 6); not yet tried; whether Hetzner backups are on is not known |
+| D2 | Recovery is written down and tried once: what is lost if the server dies (no forecast data; it lives in Appwrite), how long a rebuild or a restore from the Hetzner backup takes. | before keys | C writes, S tries the restore | a short section in the runbook | written 2026-11-30 (`RELEASE_RUNBOOK.md`, section 6); not yet tried, kept as issue #367 (the maintainer, 2026-12-07: no capacity today); whether Hetzner backups are on is not known |
 
 ## E. Partners, monitors, and removing the old
 
@@ -116,7 +116,7 @@ E8 comes only after B0 and E2–E7; E4 only after B4, B5, C1, D1, D2, E2, E5 and
 | E2 | Better Stack: `views-crafdapi - answers` (the `/ping` monitor, renamed 2026-12-07) and `views-crafdapi - forecast current` (created with `partner-views-2026-11`) both alert the alerts mailbox, and a test alert was received (`deployment/MONITORING.md`). Check by hand that no monitor still sends an old key. | after B4 | S | alert emails received | done 2026-12-07: `forecast current` created and drilled (alert 04:52 CET, resolved 05:12); the account-wide test of the same day reached the alerts mailbox; the monitor list holds no other crafdapi monitor with a key |
 | E3 | The old GitHub freshness job is switched off at B1 (from then on its shared-project key is refused, so it would raise a false alarm every day): disable the workflow in GitHub Actions. The job's file was removed on 2026-11-28 (ahead of E2, on S's yes; it was already off). Its repository secret `APPWRITE_DATASTORE_API_KEY` is still to be deleted. | at B1 | S | no job and no secret | done: job removed 2026-11-28; secret deleted 2026-11-29 |
 | E4 | The partners, and the holder from B0, receive their keys by the written procedure (`deployment/PARTNER_KEYS.md`), only after the data is proved with our own key and it can be put back. | after B4, B5, C1, D1, D2, E2, E5 and E6 | S sends, C prepares | their first successful request | not done |
-| E5 | A dated reminder to renew every key in the table, and the sixth from E4, before they expire, with a named owner. | before keys | S | the reminder exists | not done |
+| E5 | A dated reminder to renew every key in the table, and the sixth from E4, before they expire, with a named owner. | before keys | S | the reminder exists | done 2026-12-07: an event on 2027-10-15 in the maintainer's calendar, with an email and a pop-up a week before; it names each key, how to renew it, and that the forecast monitor's header must be updated the same day. Owner: the maintainer. It sits outside the alerts mailbox, by the maintainer's choice |
 | E6 | crafdapi stopped on the FAO server; its old deploy key removed on GitHub. | now | S, C guides | `curl --resolve crafdapi.viewsforecasting.org:443:46.224.231.85 https://crafdapi.viewsforecasting.org/ping` must not answer 200 | done 2026-11-25: it answers 502; the old deploy key is deleted |
 | E7 | The registry records which project each container is in (views-appwrite #201), so the two `crafd_bucket`s can be told apart. | before E8 | the views-appwrite session | the registry edition | not done |
 | E8 | After one day served from the `crafdapi` project, and only after B0 and E2–E7: the old `crafd_bucket` and its collection deleted from the shared project; `crafd-caller-read` and `crafdapi-probe` revoked, and `crafdapi-probe` removed from the server's `.env.crafdapi` (if still there) and from the local `.env`; crafdapi's cache on the FAO server deleted. | a day after B4, and after B0, E2–E7 | S, C guides | the shared project holds nothing of CRAF'd's | partly: `crafd-caller-read` and `crafdapi-probe` deleted 2026-12-07, and the local copy removed. Not done: the old `crafd_bucket` and its collection in the shared project, and crafdapi's cache on the FAO server |
