@@ -228,13 +228,14 @@ is complete. Then check that the key-line count above prints `0`.
 Restart, then check the version. Both `version` and `deployed_tag` should name your tag. The
 service may answer `502` for a few seconds while it restarts. After a restart it loads the forecast
 by itself before answering data requests; until then those answer `503`. From the disk cache this
-takes under a minute. After a new delivery it takes much longer, and longer the more draws the
-forecast has. Measured on 2026-11-29 on the maintainer's computer, on a staged delivery with 1,024
-draws (`chrome_box_forecasting_20261102_112346`): 21 minutes to load, then 3, 2 and 11 minutes
-to build the country, admin-1 and grid bulk file of one outcome. With nine bulk files that is
-about an hour (estimated; not yet measured on the server). A later delivery does not interrupt
-service: the forecast already loaded is served until the new one is ready. Only the first
-delivery, with nothing loaded before it, means an hour of `503`.
+takes under a minute (measured 2026-12-07: 30 to 60 seconds). After a new delivery it takes
+longer, and longer the more draws the forecast has. Measured on the server for the first delivery,
+`chrome_box_forecasting_20261201_044415` with 1,024 draws, on 2026-12-01: the service found it at
+13:41:00, six seconds after its manifest landed; the first bulk file was built at 13:50:48 and the
+last at 13:56:36, when the forecast was served. About 16 minutes in all, with the service's memory
+peaking at 16.6 GB (its limit is 24 GB). A later delivery does not interrupt service: the forecast
+already loaded is served until the new one is ready. Only the first delivery, with nothing loaded
+before it, means about a quarter of an hour of `503`.
 
 ```bash
 sudo systemctl restart views-crafdapi
@@ -581,13 +582,11 @@ Nobody has timed a rebuild. These are the pieces, so that you can judge the day 
 | Renting the server | a few minutes | estimate |
 | The change of the web address | from minutes to several hours | it depends on when the administrator answers, and on how long the old record is remembered by other computers |
 | Steps 3 to 8 | about one hour of work | the estimate at the top of section 4; not timed |
-| Downloading and preparing a forecast with 1,024 draws | about 20 minutes | measured on 2026-11-29 on the maintainer's computer: 21 minutes |
-| Building the nine bulk files | about 45 minutes | estimated from the same measurement: 3, 2 and 11 minutes for the three files of one outcome |
+| Downloading and preparing a forecast with 1,024 draws, and building the nine bulk files | about 16 minutes | measured on the server for the first delivery, 2026-12-01 (section 1) |
 
-Taken together: **expect about two to three hours from the moment you start until partners get
-data again, plus whatever time the change of the web address takes.** On the server the two last
-pieces may be faster or slower than on the maintainer's computer. Write the real numbers here after
-the first time.
+Taken together: **expect about one and a half hours from the moment you start until partners get
+data again, plus whatever time the change of the web address takes** (estimated: the rebuild steps
+are not timed; the loading is). Write the real numbers here after the first time.
 
 A forecast with fewer draws loads much faster. With 128 draws, the same two pieces took about two
 minutes and about three minutes.
