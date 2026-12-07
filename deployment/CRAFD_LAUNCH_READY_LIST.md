@@ -52,7 +52,12 @@ Delivery*, ch. 10).
 **When:** **now**, **after A** (the forecast is delivered), **after B1** (the new version is on the
 server), **before keys** (before the first partner key goes out).
 
-**Status (2026-12-01):** *done*, *not done*, or *unknown*.
+**Status (2026-12-07):** *done*, *partly*, *not done*, or *unknown*.
+
+**Where it stands on 2026-12-07.** The first clean forecast was delivered on 2026-12-01 and is
+served; both alarms exist and the forecast alarm was tested. What remains before the first partner
+key (E4): the checks on the server (B4, B5, B6), the notebook outputs in a release (C2), one
+rollback and one recovery tried (D1, D2), and the renewal reminder (E5).
 
 ## The keys (in the `crafdapi` project, created by S on 2026-11-25)
 
@@ -72,7 +77,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 | A1 | The `crafd` table in `file_metadata` and the bucket `crafd_bucket` exist in the `crafdapi` project with every declared column. | — | C, S typed the key | a read-only listing with `publisher-2026-11` | done (2026-11-25: 13 of 13 columns, 3 indexes, 0 rows, bucket exists) |
 | A2 | views-pipeline-core moves the delivery's calls to the new Appwrite API (#603, #604) and releases. | now | PC | the release exists | done: views-pipeline-core 3.6.0 released; #603 and #604 closed (checked 2026-11-29) |
 | A3 | views-postprocessing writes into the `crafdapi` project with `publisher-2026-11` (#327). | after A2 | PP | its tests and a dry run | done: views-postprocessing 1.5.0 released; #327 closed 2026-11-27 (checked 2026-11-29; its dry run was not checked from here) |
-| A4 | views-models delivers a new `chrome_box` run (1,024 draws) into the `crafdapi` project (the run of 2026-11-12 was voided on the maintainer's decision; the models are run again and the new run's name is not known yet), together with the recorded deaths built at delivery from views-datafactory ≥ 1.18.1, and re-arms `deliveries/un_crafd.py` (#721). | after A3 | VM | a forecast manifest row and a `historical` row in `crafd` | not done |
+| A4 | views-models delivers a new `chrome_box` run (1,024 draws) into the `crafdapi` project (the run of 2026-11-12 was voided on the maintainer's decision; the models are run again and the new run's name is not known yet), together with the recorded deaths built at delivery from views-datafactory ≥ 1.18.1, and re-arms `deliveries/un_crafd.py` (#721). | after A3 | VM | a forecast manifest row and a `historical` row in `crafd` | done 2026-12-01: `chrome_box_forecasting_20261201_044415`, 1,024 draws, with its recorded deaths (views-models, read); the service reports it as `served_run` (checked) |
 
 ## B. The new version serves it
 
@@ -80,10 +85,10 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 |---|---|---|---|---|---|
 | B0 | The holder of `crafd-caller-read` (see Bitwarden) knows it stops working at B1, when the service starts accepting only `crafdapi` keys, and that their new key comes with E4, once the data is proved (from B1 until then they have no access). | before B1 | S, C drafts the message | they have been told | done 2026-11-25: S says nobody uses it, so no one to tell |
 | B1 | The four stories this release needs are merged (#262 data checks, #263 old key removed, #264 notebooks, #265 served-vs-delivered check). Then the release is cut (`RELEASE_RUNBOOK.md` section 0) and installed (section 1, including the unit-file step and the settings-file step, so the server's settings name the `crafdapi` project and hold no key: the section's key-line count must print `0`). It answers 503 until A4, so section 1's smoke test fails until then: that is expected and is no reason to roll back; check only `/version` now, and run the smoke test at B4. | after the four merges and B0 | C cuts, S on the server | `/version` names the new tag | done: v0.8.0 installed 2026-11-25 (key-line count 0; the new unit file installed); v0.9.0 installed 2026-11-29; the newest release is the one to check with `/version` |
-| B2 | The server key `server-2026-11` is installed (section 5). Its two scopes are proven only after A4, by B3's log lines (the row listing names the manifest; a file downloads): before a delivery, "nothing delivered" and "a missing scope" look the same in the log. | with B1 | S on the server, C guides | proven at B3 | installed 2026-11-25; the listing reaches the project and finds nothing (no delivery yet); proof at B3 |
-| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files takes about an hour at 1,024 draws (estimated from a run on the maintainer's computer, 2026-11-29). | after A4 | — | the log names the manifest and a downloaded file | not done |
+| B2 | The server key `server-2026-11` is installed (section 5). Its two scopes are proven only after A4, by B3's log lines (the row listing names the manifest; a file downloads): before a delivery, "nothing delivered" and "a missing scope" look the same in the log. | with B1 | S on the server, C guides | proven at B3 | done 2026-12-01: both scopes proven by the first load: the listing found the delivery (`rows.read`) and its files were downloaded (`files.read`), because the run is served (checked) |
+| B3 | Within 5 minutes of A4 the service notices the delivery (it checks every 5 minutes) and then loads it by itself, which also proves B2's key. Loading and building the bulk files takes about an hour at 1,024 draws (estimated from a run on the maintainer's computer, 2026-11-29). | after A4 | — | the log names the manifest and a downloaded file | done 2026-12-01: the service found and loaded the delivery by itself; delivered about 13:45 UTC, served when checked at about 16:20 UTC. The exact time it took was not read from the server log (B6) |
 | B4 | The smoke test passes with `partner-views-2026-11`: `--expect-tag vX.Y.Z --expect-run RUN_ID --expect-draws 1024`, where `RUN_ID` is the name of the run delivered in A4 (it also checks months, summaries and totals adding up across levels). | after B3 | C, S on the server | `ALL PASS` | not done |
-| B5 | Served summaries match the delivered draws: `scripts/check_served_against_delivered.py` on a few delivered shards. | after B3 | C, S on the server | `ALL MATCH` | not done |
+| B5 | Served summaries match the delivered draws: `scripts/check_served_against_delivered.py` on a few delivered shards. | after B3 | C, S on the server | `ALL MATCH` | partly: views-models checked on 2026-12-01 that the served country numbers equal the delivered country pool, for five countries (read). The script itself has not been run on the server |
 | B6 | The first load is timed and its peak memory recorded (#180); a bulk download and slices timed (#228). | after B3 | C | the service log; `systemctl status` | not done |
 | B6a | The server has room for the delivery: at 1,024 draws the prepared data took 27 GB on the maintainer's computer (2026-11-29), plus about 3 GB of downloaded files. | before A4 | S | `df -h /home/views-crafdapi-deploy` shows at least 40 GB free | done 2026-11-29: 214 GB free of 225 GB |
 | B7 | The memory cap fits the dedicated server. | — | — | `MemoryMax` in the unit file | done (24 GB of 32) |
@@ -92,7 +97,7 @@ All five expire in November 2027 (one year). The holder of the old `crafd-caller
 
 | # | What must be true | When | Who | How to check | Status |
 |---|---|---|---|---|---|
-| C1 | From another machine, notebooks 01 and 02 run against the live service with `partner-views-2026-11` and `CRAFD_EXPECTED_RUN` / `CRAFD_EXPECTED_DRAWS` set: every check in section 4 of 01 passes, and the maps in 02 (world, Nigeria, Ukraine) look right. | after B4 | S | the notebooks' own output | not done |
+| C1 | From another machine, notebooks 01 and 02 run against the live service with `partner-views-2026-11` and `CRAFD_EXPECTED_RUN` / `CRAFD_EXPECTED_DRAWS` set: every check in section 4 of 01 passes, and the maps in 02 (world, Nigeria, Ukraine) look right. | after B4 | S | the notebooks' own output | done 2026-12-01: the maintainer ran the notebooks against the live service from his own computer, with the reader key; maps and checks seen (screenshots) |
 | C2 | The executed notebooks are stored with their outputs and released as the next PATCH version. | after C1 | C | the notebooks on GitHub show outputs | not done |
 
 ## D. It can be put back
@@ -114,7 +119,7 @@ E8 comes only after B0 and E2–E7; E4 only after B4, B5, C1, D1, D2, E2, E5 and
 | E5 | A dated reminder to renew every key in the table, and the sixth from E4, before they expire, with a named owner. | before keys | S | the reminder exists | not done |
 | E6 | crafdapi stopped on the FAO server; its old deploy key removed on GitHub. | now | S, C guides | `curl --resolve crafdapi.viewsforecasting.org:443:46.224.231.85 https://crafdapi.viewsforecasting.org/ping` must not answer 200 | done 2026-11-25: it answers 502; the old deploy key is deleted |
 | E7 | The registry records which project each container is in (views-appwrite #201), so the two `crafd_bucket`s can be told apart. | before E8 | the views-appwrite session | the registry edition | not done |
-| E8 | After one day served from the `crafdapi` project, and only after B0 and E2–E7: the old `crafd_bucket` and its collection deleted from the shared project; `crafd-caller-read` and `crafdapi-probe` revoked, and `crafdapi-probe` removed from the server's `.env.crafdapi` (if still there) and from the local `.env`; crafdapi's cache on the FAO server deleted. | a day after B4, and after B0, E2–E7 | S, C guides | the shared project holds nothing of CRAF'd's | not done |
+| E8 | After one day served from the `crafdapi` project, and only after B0 and E2–E7: the old `crafd_bucket` and its collection deleted from the shared project; `crafd-caller-read` and `crafdapi-probe` revoked, and `crafdapi-probe` removed from the server's `.env.crafdapi` (if still there) and from the local `.env`; crafdapi's cache on the FAO server deleted. | a day after B4, and after B0, E2–E7 | S, C guides | the shared project holds nothing of CRAF'd's | partly: `crafd-caller-read` and `crafdapi-probe` deleted 2026-12-07, and the local copy removed. Not done: the old `crafd_bucket` and its collection in the shared project, and crafdapi's cache on the FAO server |
 | E9 | The runbook describes what was actually done during the launch; any surprise becomes a line in this list. | at the end | C | the runbook and this list | not done |
 
 ## After the launch
