@@ -1,5 +1,13 @@
 # Roadmap
 
+> **Read this first (2026-12-06).** This roadmap was written on 2026-08-24 and last revised on
+> 2026-11-21, before the first clean CRAF'd delivery of 2026-12-01. **The part about country-level
+> (cm) forecasts is corrected below**, in the section "cm is in scope". The rest has not been
+> reviewed since 2026-11-21, and some of it is known to be out of date: the GitHub freshness job
+> `data-freshness.yml` was removed on 2026-11-28, the test that guarded this document was removed
+> on 2026-11-28, `deployment/MONTHLY_REFRESH.md` no longer exists, and the service has five routes,
+> not 23. For what is true today, read `deployment/CRAFD_LAUNCH_READY_LIST.md` first.
+
 **Definition of done:**
 
 > **CRAF'd receives forecasts worth citing, every month, without anyone remembering to.**
@@ -116,6 +124,29 @@ This decision is upstream of the delivery, not inside this repo. It should be se
 runs, because it determines what a delivery even contains.
 
 ### cm is in scope, and it is a prerequisite — not a footnote
+
+> **Corrected 2026-12-06: country-level forecasts reconciled against cm models are delivered and
+> served today. #81 is not on the path to this step.**
+>
+> - **How it works.** The reconciliation happens in views-models, before the delivery. The CRAF'd
+>   grid ensemble, `chrome_box`, is reconciled draw by draw against the CRAF'd country ensemble,
+>   `chrome_crate` (views-models `ensembles/chrome_box/configs/config_meta.py`:
+>   `"reconcile_with": "chrome_crate"`). Only the reconciled grid cells are delivered. crafdapi adds
+>   them up to regions and countries, so its country numbers are the reconciled country forecast.
+> - **Shown on a real run.** The first clean delivery, `chrome_box_forecasting_20261201_044415`
+>   (1,024 draws, delivered 2026-12-01), is the one crafdapi serves. The views-models session
+>   checked from that run's files that the grid cells add up to the country value in every draw,
+>   and that the country values crafdapi serves equal the `chrome_crate` pool.
+> - **Which models.** Both ensembles are baselines for now: eight members each, four
+>   `ConflictologyModel` and four `MixtureBaseline` (from views-baseline). So item 1 of this step,
+>   "we can say which pgm and cm ensembles produce the forecast", is met: `chrome_box` and
+>   `chrome_crate`.
+> - **A real cm model** goes into `chrome_crate` in views-models. Nothing changes in crafdapi.
+> - **What #81 is about instead.** It describes a different design: delivering a separate country
+>   forecast into crafdapi beside the grid one, and serving countries from it. Its four blockers
+>   below are still true of the code, and #81 is still open, but nothing needs that design today.
+>
+> The text from here to the next heading is the reasoning of 2026-08-24, kept as written.
 
 The operator's spec names **pgm *and* cm** ensembles. That is kept rather than quietly narrowed, so
 the consequence has to be stated: **step 1 cannot complete until #81 completes.** #81 is not a

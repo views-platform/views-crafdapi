@@ -13,9 +13,10 @@ This page covers seven things:
 5. adding or renewing the server's own read key;
 6. what is gone, and how to bring the service back, when the server itself is lost.
 
-Nothing monthly is done by hand here. (A Better Stack monitor is to alert when the served
-forecast is old or incomplete: `deployment/MONITORING.md`; it is not set up yet, see item E2 of
-`deployment/CRAFD_LAUNCH_READY_LIST.md`.) The forecast reaches this API from upstream:
+Nothing monthly is done by hand here. (Since 2026-12-07 a Better Stack monitor,
+`views-crafdapi - forecast current`, alerts when the served forecast is old or incomplete, and
+`views-crafdapi - answers` alerts when the service is down. Both email the alerts mailbox:
+`deployment/MONITORING.md`.) The forecast reaches this API from upstream:
 views-datafactory supplies the data, views-models runs the chain, the models are built on
 views-pipeline-core and each lives in its own repository (such as views-baseline or
 views-hydranet), and views-postprocessing (which may be renamed views-delivery) delivers the result
@@ -492,7 +493,7 @@ real copy lives, and what the loss of the server means for it.
 | The certificate that makes `https` work | Only on the server, issued free of charge by Let's Encrypt | Lost. A new one is issued in a few minutes (section 4, step 7). Let's Encrypt limits how often the same certificate may be issued within one week, so do not repeat that step many times in a row if something else is wrong. |
 | The web address `crafdapi.viewsforecasting.org` | With whoever administers `viewsforecasting.org` | The address itself is not lost. But it points at the old server's number (its IP address). If the new server gets a different number, the administrator must change the record. **This is the one step that depends on another person.** |
 | The service's log files | Only on the server | Lost for good. If you later want to find out why the server died, the logs of its last hours will not be there. |
-| The alarms | At Better Stack, not on the server | Nothing is lost. (As of 2026-11-30 the alarm for an old forecast is not set up yet.) |
+| The alarms | At Better Stack, not on the server | Nothing is lost. Both monitors, and the reader key in the forecast monitor's header, stay at Better Stack. |
 
 In one sentence: the server holds nothing that cannot be made again, except its own log files.
 
