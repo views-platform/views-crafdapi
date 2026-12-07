@@ -1,6 +1,6 @@
 # ADR-041: The alarm for an old forecast lives in Better Stack, not in GitHub
 
-**Status:** Accepted
+**Status:** Accepted. Extended by ADR-045 (2026-12-07): no GitHub job of crafdapi raises alarms or holds a key.
 **Date:** 2026-11-18
 **Deciders:** Simon (PRIO), Claude Code
 **Consulted:** ADR-032 (uptime monitoring), ADR-040 (the kinds of key), an eight-perspective expert
