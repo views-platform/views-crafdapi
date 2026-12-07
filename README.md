@@ -53,7 +53,7 @@ test keeps this link in step with it.
 
 ```bash
 uv sync                 # install, including the development tools
-uv run pytest           # all the tests; none needs a key or a server
+uv run pytest           # all the tests; none needs a key
 uv run ruff check .     # lint
 ```
 
