@@ -41,11 +41,18 @@ def _country(months_recorded=("2026-09", "2026-10"), months_forecast=("2026-11",
     return pd.DataFrame(rows)
 
 
-def _run(health=None, country=None, made_in=MADE_IN, today=TODAY, expected_run=None, expected_months=None):
+def _run(health=None, country=None, made_in=MADE_IN, today=TODAY, expected_run=None, expected_months=None,
+         history_last_month=None):
+    """`country` holds both kinds of month; it is split into the two files the notebook downloads
+    (ADR-046), and the recorded-deaths file's header names its last month."""
+    table = _country() if country is None else country
+    forecast = table[table["sb_mean"].notna()].reset_index(drop=True)
+    history = table[table["sb_actual"].notna()].reset_index(drop=True)
     namespace = {name: getattr(data_checks, name) for name in (
-        "DataCheckError", "check_forecast_age", "check_forecast_month_fits_its_date", "check_horizon",
-        "check_months", "check_newest_delivery_served")}
-    namespace.update(health=health or _health(), country=_country() if country is None else country,
+        "DataCheckError", "check_forecast_age", "check_forecast_month_fits_its_date", "check_history_file",
+        "check_horizon", "check_months", "check_newest_delivery_served")}
+    namespace.update(health=health or _health(), country=forecast, country_history=history,
+                     history_source={"X-History-Last-Month": history_last_month or history["month"].max()},
                      MADE_IN=made_in, TODAY=today, EXPECTED_RUN=expected_run, EXPECTED_MONTHS=expected_months)
     exec(compile(_check_cell(), str(NOTEBOOK), "exec"), namespace)
 
@@ -53,7 +60,7 @@ def _run(health=None, country=None, made_in=MADE_IN, today=TODAY, expected_run=N
 def test_good_data_passes_every_check(capsys):
     _run(expected_run="run_a", expected_months=3)
     out = capsys.readouterr().out
-    assert out.count("PASS") == 6 and "FAIL" not in out and "The data is current." in out
+    assert out.count("PASS") == 7 and "FAIL" not in out and "The data is current." in out
 
 
 def test_a_delivery_the_month_after_the_forecast_starts_passes(capsys):
@@ -110,9 +117,12 @@ def test_an_unverified_copy_passes_once_the_store_answers_again(capsys):
     ("a gap between the records and the forecast",
      {"country": _country(("2026-08", "2026-09"), ("2026-11", "2026-12"))},
      "4 · the forecast starts after the recorded months"),
+    ("recorded deaths whose header names another month",
+     {"history_last_month": "2026-09"},
+     "4 · the forecast starts after the recorded months"),
     ("a gap inside the forecast",
      {"country": _country(("2026-09", "2026-10"), ("2026-11", "2027-01"))},
-     "4 · the forecast starts after the recorded months"),
+     "4 · the forecast months have no gaps"),
     ("a horizon cut short",
      {"expected_months": 36},
      "5 · the number of forecast months"),

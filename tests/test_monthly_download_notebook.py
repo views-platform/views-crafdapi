@@ -38,8 +38,13 @@ def _file(level, outcome, months=MONTHS, places=(1, 2), draws=1024):
     return pd.DataFrame(rows)
 
 
-def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=(), corrupt=(), every=None, truncated=()):
-    paths, made_in = {}, {}
+def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=(), corrupt=(), every=None, truncated=(),
+         history_header_of=None):
+    """Each level and outcome as the two files the notebook downloads (ADR-046): the forecast
+    months, and the recorded months with `{outcome}_actual`, each with its header. A change, an
+    emptying or damage is made to the table of every month, then split; corrupt and truncated
+    damage the forecast file."""
+    paths, source = {}, {}
     for level in ("grid", "admin1", "country"):
         for outcome in ("sb", "ns", "os"):
             table = _file(level, outcome)
@@ -47,20 +52,35 @@ def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=()
                 table = change[1](table)
             if every:
                 table = every(table)
-            paths[level, outcome] = tmp_path / f"{level}_{outcome}.parquet"
-            table.to_parquet(paths[level, outcome])
-            made_in[level, outcome] = (made_in_of or {}).get((level, outcome), MADE_IN)
+            made_in = (made_in_of or {}).get((level, outcome), MADE_IN)
+            month = table["month"].astype(str) if "month" in table else pd.Series([], dtype=str)
+            recorded = month < MADE_IN
+            history = table[recorded][[c for c in ("month", data_checks.PLACE_ID[level], f"{outcome}_actual")
+                                       if c in table.columns]]
+            forecast = table[~recorded].drop(columns=[f"{outcome}_actual"], errors="ignore")
+            for kind, part, header in (("forecast", forecast, {"X-Forecast-Made-In": made_in}),
+                                       ("history", history, {"X-History-Last-Month": history["month"].max()}
+                                        if len(history) else {})):
+                key = (level, outcome, kind)
+                paths[key] = tmp_path / f"{kind}_{outcome}_{level}.parquet"
+                part.to_parquet(paths[key])
+                source[key] = header
+            if kind == "history" and (level, outcome) in (history_header_of or {}):
+                source[key] = {"X-History-Last-Month": history_header_of[level, outcome]}
+            fc = paths[level, outcome, "forecast"]
             if (level, outcome) in corrupt:
-                paths[level, outcome].write_text("<html>502 Bad Gateway</html>")
+                fc.write_text("<html>502 Bad Gateway</html>")
             if (level, outcome) in truncated:   # keep the footer (schema), damage the data pages
-                raw = bytearray(paths[level, outcome].read_bytes())
+                raw = bytearray(fc.read_bytes())
                 raw[4:40] = b"\xff" * 36   # the first data pages; the footer (schema) stays readable
-                paths[level, outcome].write_bytes(bytes(raw))
+                fc.write_bytes(bytes(raw))
             if (level, outcome) in missing:
-                del paths[level, outcome], made_in[level, outcome]
+                for kind in ("forecast", "history"):
+                    del paths[level, outcome, kind], source[level, outcome, kind]
     namespace = {name: getattr(data_checks, name) for name in (
-        "PLACE_ID", "DataCheckError", "check_bulk_file_complete", "check_files_agree", "check_forecast_summaries")}
-    namespace.update(pd=pd, pq=__import__("pyarrow.parquet", fromlist=["parquet"]), paths=paths, made_in=made_in,
+        "PLACE_ID", "DataCheckError", "check_bulk_file_complete", "check_files_agree", "check_forecast_summaries",
+        "check_history_file")}
+    namespace.update(pd=pd, pq=__import__("pyarrow.parquet", fromlist=["parquet"]), paths=paths, source=source,
                      EXPECTED_DRAWS=expected_draws, DATA_DIR=tmp_path,
                      LEVELS=("grid", "admin1", "country"), OUTCOMES=("sb", "ns", "os"))
     exec(compile(_check_cell(), str(NOTEBOOK), "exec"), namespace)
@@ -69,7 +89,7 @@ def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=()
 def test_good_files_pass(tmp_path, capsys):
     _run(tmp_path, expected_draws=1024)
     out = capsys.readouterr().out
-    assert out.count("PASS") == 19 and "FAIL" not in out and "The download is complete" in out
+    assert out.count("PASS") == 28 and "FAIL" not in out and "The download is complete" in out
 
 
 def _empty_last_month(t):
@@ -90,7 +110,7 @@ def _empty_last_month(t):
     ("the wrong number of draws",
      {"expected_draws": 128}, "grid     sb  1024 draws per row, expected 128"),
     ("an empty file",
-     {"change": (("admin1", "ns"), lambda t: t.iloc[0:0])}, "admin1   ns  admin1/ns: the file has no rows"),
+     {"change": (("admin1", "ns"), lambda t: t.iloc[0:0])}, "admin1   ns  the history file holds no months"),
     ("a file without one of the columns the checks read",
      {"change": (("country", "ns"), lambda t: t.drop(columns=["n_draws"]))}, "country  ns  country/ns: columns missing from the file: n_draws"),
     ("a place repeated in a month, another missing",
@@ -100,9 +120,13 @@ def _empty_last_month(t):
      {"missing": [("country", "sb"), ("country", "ns"), ("country", "os")]},
      "country  os  not downloaded"),
     ("a file that is not Parquet (an error page saved as the file)",
-     {"corrupt": [("admin1", "ns")]}, "admin1   ns  the file cannot be read"),
+     {"corrupt": [("admin1", "ns")]}, "admin1   ns  a file cannot be read"),
     ("a file whose header reads but whose contents do not",
-     {"truncated": [("grid", "os")]}, "grid     os  the file cannot be read"),
+     {"truncated": [("grid", "os")]}, "grid     os  a file cannot be read"),
+    ("a recorded-deaths file whose header names another month",
+     {"history_header_of": {("country", "ns"): "2026-05"}}, "country  ns  the history file ends in 2026-06, but its header says"),
+    ("recorded deaths that stop two months before the forecast",
+     {"change": (("grid", "sb"), lambda t: t[t["month"] != "2026-06"])}, "grid     sb  the history file ends in 2026-05, not the month before"),
     ("one file from another forecast",
      {"made_in_of": {("country", "os"): "2026-08"}}, "all          the files come from different forecasts"),
     ("one file covering other months",
@@ -146,4 +170,4 @@ def test_every_file_empty_stops_with_failures_not_a_crash(tmp_path, capsys):
     with pytest.raises(SystemExit, match="The download is not complete"):
         _run(tmp_path, every=lambda t: t.iloc[0:0])
     out = capsys.readouterr().out
-    assert "FAIL  all          files with no months" in out and out.count("the file has no rows") == 9
+    assert "FAIL  all          files with no months" in out and out.count("the history file holds no months") == 9
