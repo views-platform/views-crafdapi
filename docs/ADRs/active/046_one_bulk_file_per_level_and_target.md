@@ -1,14 +1,12 @@
 # ADR-046: One bulk file per level and target, with forecast and history kept apart
 
 **Status:** Decided by the maintainer on 2026-12-11 (issue #370). Not yet built. Not yet read and
-accepted by the maintainer as written here: until then this is a session's record of the decision.
+accepted by the maintainer as written here: until then this record is a draft.
 **Date:** 2026-12-11
 **Deciders:** Simon (maintainer)
 **Consulted:** ADR-043 (the bulk files), ADR-044 (the service loads the forecast itself), the data
 dictionary (`docs/api/data_dictionary.md`), measurements on the first CRAF'd delivery, and how two
-sister services serve the same data (see "Other services" at the end). Reviewed on 2026-12-11 by the
-views-faoapi, FAO writing and views-datafactory sessions; the findings that held are in §1, §2, §4,
-§5, §6, §7 and the acceptance list
+sister services serve the same data (see "Other services" at the end)
 **Supersedes:** ADR-043 §1 (one file per outcome and level, holding both recorded and forecast
 months) and §3 (a bulk file is refused when the recorded deaths are missing). ADR-043 §2 was
 already amended by ADR-044.
@@ -21,10 +19,9 @@ The maintainer decided the layout on 2026-12-11: forecast and history in separat
 per level and target, and a new target is new files (§1, §2, and the rule for history in §4). The
 reasons in "Why" are his: new targets never change existing files, history and forecast and each
 level can change independently, and partners keep getting what they asked for. The references to
-the literature were added by the crafdapi session from the maintainer's library. The
-details of how (the exact addresses, the `410` answer for the old address, the forecast staying
-served without the history, the acceptance list) are the crafdapi session's proposal within that
-decision, for the maintainer to confirm or change when reading this record.
+the literature, and the details of how (the exact addresses and headers, the `410` answer for the
+old address, the forecast staying served without the history, the acceptance list), were proposed
+while drafting this record, for the maintainer to confirm or change when reading it.
 
 ---
 
@@ -106,7 +103,9 @@ in `docs/api/CHANGELOG.md`, and a methodology version (`METHODOLOGY_VERSION`, to
 ### 3. What a forecast file holds
 
 One row per place and forecast month: every place at that level, every month of the forecast (36
-today), nothing else. Columns, in this order (today's columns, without `{outcome}_actual`):
+today), nothing else. Below, `s` stands for the file's outcome code: `sb` (state-based violence),
+`ns` (non-state) or `os` (one-sided). So in the state-based file `s_p_gt25` is `sb_p_gt25`, the
+chance of more than 25 deaths in that place and month; `p_gt` reads "probability of greater than". Columns, in this order (today's columns, without `{outcome}_actual`):
 
 | Columns | Grid | Admin 1 | Country |
 |---|---|---|---|
