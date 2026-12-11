@@ -6,7 +6,9 @@ accepted by the maintainer as written here: until then this is a session's recor
 **Deciders:** Simon (maintainer)
 **Consulted:** ADR-043 (the bulk files), ADR-044 (the service loads the forecast itself), the data
 dictionary (`docs/api/data_dictionary.md`), measurements on the first CRAF'd delivery, and how two
-sister services serve the same data (see "Other services" at the end)
+sister services serve the same data (see "Other services" at the end). Reviewed on 2026-12-11 by the
+views-faoapi, FAO writing and views-datafactory sessions; the findings that held are in §1, §2, §4,
+§5, §6, §7 and the acceptance list
 **Supersedes:** ADR-043 §1 (one file per outcome and level, holding both recorded and forecast
 months) and §3 (a bulk file is refused when the recorded deaths are missing). ADR-043 §2 was
 already amended by ADR-044.
@@ -75,14 +77,27 @@ must let both grow without changing what a partner already downloads.
 | Country | `/bulk/forecast/country/{outcome}` | `/bulk/history/country/{outcome}` |
 
 With today's three outcomes that is **18 files**. Each is one `GET` request with the partner's key
-in the `X-API-Key` header, and each answers with one Parquet file and the header
-`X-Forecast-Made-In` (the month the forecast was made in, such as `2026-12`).
+in the `X-API-Key` header, and each answers with one Parquet file.
+
+Each file says where it came from, in headers, because forecast and history are loaded separately
+and can come from different deliveries (§5):
+
+- a forecast file: `X-Forecast-Run` (the run that made it) and `X-Forecast-Made-In` (the month it
+  was made in, such as `2026-12`);
+- a history file: `X-History-Last-Month`, the last recorded month it holds.
+
+Normally the history's last month is the month before the forecast's first. When it is not, the two
+come from different deliveries, and `/health` says which is behind.
+
+A combination that does not exist, such as a target with no grid level or no recorded history,
+answers `404` with a message naming the combinations that do exist.
 
 ### 2. A new target is new files; existing files never change shape
 
-A new outcome adds its six files (forecast and history at three levels) and nothing else. No column
-is ever added to, removed from or renamed in an existing file to make room for a new target. That
-is what makes the API safe to grow: code a partner wrote against the files it uses keeps working.
+A new outcome adds up to six files (forecast and history at each level where it exists) and nothing
+else. No column is ever added to, removed from or renamed in an existing file to make room for a new
+target. That is what makes the API safe to grow: adding a target never breaks code a partner wrote
+against the files it already uses.
 
 A change to an existing file's columns is a change partners see. It needs a MINOR release, an entry
 in `docs/api/CHANGELOG.md`, and a methodology version (`METHODOLOGY_VERSION`, today
@@ -108,7 +123,15 @@ adding up the grid file's summaries.
 ### 4. What a history file holds
 
 One row per place and recorded month, from January 1990 to the month before the forecast starts.
-It gains a month with each delivery.
+
+**The history file is replaced whole with each delivery, and earlier months can change.** The
+recorded deaths are revised after they are first published: preliminary figures are replaced by
+final releases, and events are withdrawn. A partner who keeps an old copy and adds only the newest
+month will hold wrong numbers; download the whole file again.
+
+The admin-1 and country totals are sums over the grid file's cells only. They are not the country's
+total as the source of the recorded deaths counts it; the data dictionary says where and why they
+differ.
 
 - **Now, while the recorded deaths are one number:** the place and month columns of that level,
   then `{outcome}_actual`. For admin 1 and country this is the grid cells' recorded deaths added up
@@ -127,14 +150,16 @@ The two kinds are now independent:
 
 - if the recorded deaths cannot be loaded, the **forecast files are still served**, and only the
   history files answer `503` ("The recorded deaths are unavailable right now. Try again later.");
-- if the forecast cannot be loaded, the previous forecast stays served (ADR-033, ADR-044).
+- if the forecast cannot be loaded, the previous forecast stays served (ADR-033, ADR-044), beside
+  the newer history. The headers of §1 show it.
 
 This replaces ADR-043 §3, under which a missing history made every bulk file unavailable.
 
 ### 6. Moving partners from today's files
 
 - Today's `GET /bulk/{level}/{outcome}` is removed. It answers `410 Gone` with a message naming the
-  two new addresses for that level and outcome, for at least one release, then `404`.
+  two new addresses for that level and outcome for at least three months after the release, until
+  a date stated in the changelog, then `404`.
 - The change ships as a MINOR release (0.10.0 or later) with a changelog entry, a rewritten bulk
   section in the partner guide, the notebooks changed to the new addresses, and the Python client's
   method taking the kind: `client.download_bulk("forecast", level, outcome)`.
@@ -147,6 +172,12 @@ This replaces ADR-043 §3, under which a missing history made every bulk file un
   in one table. Whether it should split the same way is not decided.
 - The summary columns themselves (data dictionary, ADR-034).
 - The three levels.
+- A marker on each file saying how old the forecast is. `/health` reports the forecast's age, and
+  the maintainer's alert watches it (ADR-041); whether partners need it on every file is not decided
+  here.
+- A route listing every file that exists. Not added: a partner should read what a new target means
+  before using it, so the changelog and the partner guide announce it either way, and the `404`
+  message of §1 names what exists.
 
 ---
 
@@ -235,7 +266,8 @@ how.
    outcome.
 4. The forecast files equal the slices' forecast months, value for value.
 5. With the history made unavailable on purpose, the forecast files are still served and the history
-   files answer `503`.
+   files answer `503`. With a newer history and the previous forecast served, the headers of §1
+   show the mismatch.
 6. The smoke test, notebooks 01 to 07 and the served-against-delivered check pass against the new
    files.
 7. The changelog, the partner guide and the data dictionary say what changed, in partners' words.
