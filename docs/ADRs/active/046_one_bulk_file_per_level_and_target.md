@@ -17,6 +17,9 @@ already amended by ADR-044.
 
 The maintainer decided the layout on 2026-12-11: forecast and history in separate files, one file
 per level and target, and a new target is new files (§1, §2, and the rule for history in §4). The
+reasons in "Why" are his: new targets never change existing files, history and forecast and each
+level can change independently, and partners keep getting what they asked for. The references to
+the literature were added by the crafdapi session from the maintainer's library. The
 details of how (the exact addresses, the `410` answer for the old address, the forecast staying
 served without the history, the acceptance list) are the crafdapi session's proposal within that
 decision, for the maintainer to confirm or change when reading this record.
@@ -65,13 +68,14 @@ must let both grow without changing what a partner already downloads.
 
 ### 1. One forecast file and one history file per level and target
 
-| | Grid cell | Admin 1 | Country |
-|---|---|---|---|
-| Forecast | `GET /bulk/forecast/grid/{outcome}` | `GET /bulk/forecast/admin1/{outcome}` | `GET /bulk/forecast/country/{outcome}` |
-| History | `GET /bulk/history/grid/{outcome}` | `GET /bulk/history/admin1/{outcome}` | `GET /bulk/history/country/{outcome}` |
+| Level | Forecast | History |
+|---|---|---|
+| Grid cell | `/bulk/forecast/grid/{outcome}` | `/bulk/history/grid/{outcome}` |
+| Admin 1 | `/bulk/forecast/admin1/{outcome}` | `/bulk/history/admin1/{outcome}` |
+| Country | `/bulk/forecast/country/{outcome}` | `/bulk/history/country/{outcome}` |
 
-With today's three outcomes that is **18 files**. Each is one request with the partner's key in
-the `X-API-Key` header, and each answers with one Parquet file and the header
+With today's three outcomes that is **18 files**. Each is one `GET` request with the partner's key
+in the `X-API-Key` header, and each answers with one Parquet file and the header
 `X-Forecast-Made-In` (the month the forecast was made in, such as `2026-12`).
 
 ### 2. A new target is new files; existing files never change shape
@@ -148,19 +152,57 @@ This replaces ADR-043 §3, under which a missing history made every bulk file un
 
 ## Why
 
-- **Forecast and history are used for different things,** and a partner who wants one should not
-  download the other. On the grid the forecast is 7.6% of today's rows.
-- **One file per target lets the API grow by adding.** With all targets in one file, every new
-  target would widen every file and could break code that reads "all the columns". In the API where
-  new targets keep arriving, that would be a recurring cost for every partner.
-- **History will be as rich as the forecast.** Once it comes as draws, a history file carries the
-  forecast's columns, and keeping it per target keeps each file a manageable size (estimated, grid,
-  one outcome: close to 1 GB of history with full summaries; three outcomes together would be
-  about three times that).
+The layout follows from one question: **what will change, and what should a change touch?** In
+crafdapi three things will change, each for its own reasons and at its own time: the list of
+targets (new targets, impact targets among them), how history is represented (one recorded number
+now, summaries of draws later), and how each level is built. The design keeps each of those changes
+inside its own files.
+
+- **A new target never changes an existing file.** It adds six files and nothing else. Martin
+  describes the Open-Closed Principle at the level of architecture: separate what changes for
+  different reasons so that some parts are protected from changes in others (*Clean Architecture*,
+  ch. 8, "A Thought Experiment"). Newman's first way of avoiding breaking changes in a service's
+  interface is the same: add new things, do not change or remove old ones (*Building
+  Microservices*, 2nd ed., ch. 5, "Avoiding Breaking Changes", "Expansion Changes"). In the API
+  where new targets keep arriving, that is the property that matters most.
+- **History and forecast can change independently.** History will come as draws, likely summarised
+  with the forecast's columns, but that symmetry is expected, not certain. With separate files, the
+  history's columns can change without any change to a forecast file, and the reverse. This is the
+  Common Closure Principle: gather what changes for the same reasons at the same times, and separate
+  what changes at different times for different reasons (*Clean Architecture*, ch. 13, "Component
+  Cohesion"; it is the Single Responsibility Principle of ch. 7 restated for components). Parnas
+  makes the same point about software in general: estimate which changes are likely, and confine
+  each to a small part of the system ("Software Aging", 1994, sec. 6, "Design for change").
+- **Each level can change independently.** How the grid, admin-1 or country files are built can
+  change without touching the other levels' files.
+- **Partners get what they asked for, no more and nothing different.** A partner who downloads the
+  state-based forecast for countries gets exactly that, and its file does not change because another
+  target or the history did. Martin's Common Reuse Principle: do not force users to depend on things
+  they do not need (*Clean Architecture*, ch. 13), with ch. 10 ("ISP and Architecture") on the
+  trouble that unneeded baggage causes. Hohpe and Woolf give the same rule for data passed between
+  systems: each channel carries one type of data, so the receiver knows what it gets (*Enterprise
+  Integration Patterns*, ch. 4, "Datatype Channel"). Today's mixed files break that rule: a row may
+  be a forecast or a recorded month, and the reader must tell them apart.
+- **The number of files stays reasonable.** Six per target: 18 today, 30 with two impact targets
+  added, each one request. The cost of many small files is the list of addresses; the cost of few
+  wide files is that every change reaches every partner.
 - **Each target can have its own number of draws.** In a per-target file that is one `n_draws`
   column, as today.
 - **The forecast no longer depends on the history being available,** so a missing history file
   takes only the history away.
+- **Working the same as views-faoapi is not a reason in either direction.** The differences are
+  listed at the end of this record so they are known. Ousterhout warns that consistency taken too
+  far, forcing dissimilar things into the same approach, creates complexity (*A Philosophy of
+  Software Design*, ch. 17, sec. 17.3). views-faoapi serves one partner with a fixed set of
+  targets; crafdapi is the experimental API whose targets grow.
+
+**What the literature says against it, and why it does not apply here.** Hohpe and Woolf warn that
+a separate channel for every version of a data format multiplies channels and configuration
+(*Enterprise Integration Patterns*, ch. 5, "Format Indicator"). The split here is by kind of data
+(target, forecast or history, level), not by version; a later change of a file's columns is made
+under the rule in §2, not by adding a file per version. Ousterhout advises bringing pieces together
+when they are always used together (ch. 9); forecast and history are not always used together, and
+three targets are often not.
 
 **What it costs:** 18 files today instead of 9, and more with every target. A partner who wants all
 three outcomes downloads three files and joins them on place and month. The partner guide shows
