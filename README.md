@@ -15,7 +15,8 @@ header.
 | `GET /ping` | Whether the service is up. No key needed. |
 | `GET /version` | The version running. No key needed. |
 | `GET /health` | Whether a forecast is loaded, which run, and how old it is. Needs a key. |
-| `GET /bulk/{level}/{outcome}` | One Parquet file: every place and every month. The main way in. |
+| `GET /bulk/forecast/{level}/{outcome}` | One Parquet file: every place, every forecast month. The main way in. |
+| `GET /bulk/history/{level}/{outcome}` | One Parquet file: every place, every recorded month before the forecast. |
 | `GET /slice/{level}/{outcome}` | A smaller piece as JSON, by places, months and columns. |
 
 Levels are `grid`, `admin1` and `country`. Outcomes are `sb`, `ns` and `os`. The service serves
