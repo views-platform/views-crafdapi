@@ -31,19 +31,19 @@ class _Builds:
 def test_the_same_delivery_reuses_the_file_whatever_object_holds_it(tmp_path):
     """Each key, and the fallback, loads its own copy of one delivery; they share one file."""
     store, build = BulkFiles(tmp_path), _Builds()
-    first, kept = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="mixed")
-    again, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="mixed")
+    first, kept = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="history")
+    again, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="history")
     assert kept and first == again and build.count == 1 and first.read_text() == "build 1"
 
 
 @pytest.mark.parametrize("changed", ["forecast", "history"])
 def test_a_new_delivery_rebuilds_and_removes_the_old_files(tmp_path, changed):
     store, build = BulkFiles(tmp_path), _Builds()
-    old_a, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="mixed")
-    old_b, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "grid", "os", build, kind="mixed")
+    old_a, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", build, kind="history")
+    old_b, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "grid", "os", build, kind="history")
     ids = ("fc2", "h1") if changed == "forecast" else ("fc1", "h2")
     fc, h = _dataset(1, ids[0]), _dataset(2, ids[1])
-    new, _ = store.get(fc, h, "admin1", "sb", build, kind="mixed")
+    new, _ = store.get(fc, h, "admin1", "sb", build, kind="history")
     assert build.count == 3 and new.read_text() == "build 3"
     assert old_a.exists() and old_b.exists()        # building never removes: a route may send them
     store.remove_other_deliveries([(fc, h)])             # the loader, after the hand-over
@@ -53,7 +53,7 @@ def test_a_new_delivery_rebuilds_and_removes_the_old_files(tmp_path, changed):
 def test_each_level_and_outcome_is_its_own_file(tmp_path):
     store, build = BulkFiles(tmp_path), _Builds()
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    paths = {store.get(fc, h, lv, oc, build, kind="mixed")[0] for lv, oc in [("admin1", "sb"), ("grid", "sb"), ("admin1", "ns")]}
+    paths = {store.get(fc, h, lv, oc, build, kind="history")[0] for lv, oc in [("admin1", "sb"), ("grid", "sb"), ("admin1", "ns")]}
     assert len(paths) == 3 and build.count == 3
 
 
@@ -61,8 +61,8 @@ def test_each_level_and_outcome_is_its_own_file(tmp_path):
 def test_without_a_usable_store_id_the_file_is_not_kept(tmp_path, ids):
     """Unknown or unsafe ids: built for this request only, and never handed to another."""
     store, build = BulkFiles(tmp_path), _Builds()
-    a, kept = store.get(_dataset(1, ids[0]), _dataset(2, ids[1]), "admin1", "sb", build, kind="mixed")
-    b, _ = store.get(_dataset(1, ids[0]), _dataset(2, ids[1]), "admin1", "sb", build, kind="mixed")
+    a, kept = store.get(_dataset(1, ids[0]), _dataset(2, ids[1]), "admin1", "sb", build, kind="history")
+    b, _ = store.get(_dataset(1, ids[0]), _dataset(2, ids[1]), "admin1", "sb", build, kind="history")
     assert not kept and a != b and build.count == 2
     assert a.parent == tmp_path
 
@@ -76,16 +76,16 @@ def test_a_failed_build_leaves_no_file_and_the_next_request_builds_again(tmp_pat
         raise RuntimeError("out of memory")
 
     with pytest.raises(RuntimeError):
-        store.get(fc, h, "admin1", "sb", broken, kind="mixed")
+        store.get(fc, h, "admin1", "sb", broken, kind="history")
     assert not any(tmp_path.glob("*.parquet*"))
-    assert store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")[0].read_text() == "build 1"
+    assert store.get(fc, h, "admin1", "sb", _Builds(), kind="history")[0].read_text() == "build 1"
 
 
 def test_files_left_by_an_earlier_process_are_removed_with_the_next_delivery(tmp_path):
     (tmp_path / "sb_grid__old_old.parquet").write_text("left behind")
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     store.remove_other_deliveries([(fc, h)])
     assert not (tmp_path / "sb_grid__old_old.parquet").exists()
 
@@ -106,16 +106,16 @@ def test_a_failed_one_request_build_leaves_no_file(tmp_path):
         raise RuntimeError("out of memory")
 
     with pytest.raises(RuntimeError):
-        store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", broken, kind="mixed")
+        store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", broken, kind="history")
     assert list(tmp_path.iterdir()) == []
 
 
 def test_a_new_delivery_leaves_one_request_files_being_sent(tmp_path):
     """A file built for one request belongs to that request until it is sent."""
     store, build = BulkFiles(tmp_path), _Builds()
-    once, _ = store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", build, kind="mixed")
+    once, _ = store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", build, kind="history")
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", build, kind="mixed")
+    store.get(fc, h, "admin1", "sb", build, kind="history")
     store.remove_other_deliveries([(fc, h)])
     assert once.exists()
 
@@ -124,15 +124,15 @@ def test_a_new_delivery_leaves_one_request_files_being_sent(tmp_path):
 def test_a_file_name_never_comes_from_an_unknown_level_or_outcome(tmp_path, level, outcome):
     store, build = BulkFiles(tmp_path), _Builds()
     with pytest.raises(ValueError, match="unknown kind, level or outcome"):
-        store.get(_dataset(1, "fc1"), _dataset(2, "h1"), level, outcome, build, kind="mixed")
+        store.get(_dataset(1, "fc1"), _dataset(2, "h1"), level, outcome, build, kind="history")
     assert build.count == 0
 
 
 def test_two_different_deliveries_never_share_a_file_name(tmp_path):
     """Ids may contain "_": ("a_b", "c") and ("a", "b_c") must still be two files."""
     store, build = BulkFiles(tmp_path), _Builds()
-    one, _ = store.get(_dataset(1, "a_b"), _dataset(2, "c"), "admin1", "sb", build, kind="mixed")
-    two, _ = store.get(_dataset(1, "a"), _dataset(2, "b_c"), "admin1", "sb", build, kind="mixed")
+    one, _ = store.get(_dataset(1, "a_b"), _dataset(2, "c"), "admin1", "sb", build, kind="history")
+    two, _ = store.get(_dataset(1, "a"), _dataset(2, "b_c"), "admin1", "sb", build, kind="history")
     assert one != two and build.count == 2
 
 
@@ -142,7 +142,7 @@ def test_a_scratch_file_left_by_a_killed_build_is_removed_once_old(tmp_path):
 
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     old, fresh = tmp_path / "x1.parquet.tmp", tmp_path / "x2.parquet.tmp"
     old.write_text("half")
     fresh.write_text("half")
@@ -157,7 +157,7 @@ def test_a_file_that_vanishes_during_clean_up_is_not_an_error(tmp_path, monkeypa
 
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     (tmp_path / "gone.parquet.tmp").write_text("half")
     real_stat = Path.stat
 
@@ -177,7 +177,7 @@ def test_only_exactly_named_files_of_the_kept_delivery_survive(tmp_path):
     """Ids may contain "_" and ".": a file whose name merely ENDS like a kept one is removed."""
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "a"), _dataset(2, "b")
-    kept, _ = store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    kept, _ = store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     lookalike = tmp_path / "sb_admin1__x__a+b.parquet"
     lookalike.write_text("other delivery")
     store.remove_other_deliveries([(fc, h)])
@@ -190,7 +190,7 @@ def test_an_old_one_request_file_is_removed(tmp_path):
 
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     old = tmp_path / "tmpabc.once.parquet"
     old.write_text("left by a killed request")
     os.utime(old, (time.time() - 7200, time.time() - 7200))
@@ -204,8 +204,8 @@ def test_old_one_request_files_are_swept_even_when_no_delivery_has_ids(tmp_path)
     import time
 
     store = BulkFiles(tmp_path)
-    kept, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", _Builds(), kind="mixed")
-    once, _ = store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", _Builds(), kind="mixed")
+    kept, _ = store.get(_dataset(1, "fc1"), _dataset(2, "h1"), "admin1", "sb", _Builds(), kind="history")
+    once, _ = store.get(_dataset(1, None), _dataset(2, "h1"), "admin1", "sb", _Builds(), kind="history")
     os.utime(once, (time.time() - 7200, time.time() - 7200))
     store.remove_other_deliveries([(_dataset(1, None), _dataset(2, "h1"))])
     assert not once.exists()
@@ -219,7 +219,7 @@ def test_a_file_that_cannot_be_removed_does_not_stop_the_rest(tmp_path, monkeypa
 
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    store.get(fc, h, "admin1", "sb", _Builds(), kind="mixed")
+    store.get(fc, h, "admin1", "sb", _Builds(), kind="history")
     (tmp_path / "a_stuck.parquet").write_text("old")
     (tmp_path / "b_other.parquet").write_text("old")
     real_unlink = Path.unlink
@@ -244,7 +244,7 @@ def test_a_kept_file_whose_id_ends_like_a_one_request_file_is_kept(tmp_path):
 
     store = BulkFiles(tmp_path)
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1.once")
-    kept, _ = store.get(fc, h, "grid", "sb", _Builds(), kind="mixed")
+    kept, _ = store.get(fc, h, "grid", "sb", _Builds(), kind="history")
     os.utime(kept, (time.time() - 7200, time.time() - 7200))
     store.remove_other_deliveries([(fc, h)])
     assert kept.exists()
@@ -269,11 +269,19 @@ def test_a_history_file_follows_both_the_forecast_and_the_history(tmp_path):
     assert len(paths) == 3 and build.count == 3
 
 
+def test_a_kept_file_is_named_by_kind_outcome_level_and_delivery(tmp_path):
+    """A forecast file names the forecast only; a history file names both deliveries."""
+    store, build = BulkFiles(tmp_path), _Builds()
+    fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
+    assert store.get(fc, h, "grid", "sb", build, kind="forecast")[0].name == "forecast_sb_grid__fc1.parquet"
+    assert store.get(fc, h, "grid", "sb", build, kind="history")[0].name == "history_sb_grid__fc1+h1.parquet"
+
+
 def test_each_kind_is_its_own_file(tmp_path):
     store, build = BulkFiles(tmp_path), _Builds()
     fc, h = _dataset(1, "fc1"), _dataset(2, "h1")
-    paths = {store.get(fc, h, "country", "sb", build, kind=k)[0] for k in ("forecast", "history", "mixed")}
-    assert len(paths) == 3 and build.count == 3
+    paths = {store.get(fc, h, "country", "sb", build, kind=k)[0] for k in ("forecast", "history")}
+    assert len(paths) == 2 and build.count == 2
 
 
 def test_the_forecast_files_of_a_delivery_without_history_are_kept(tmp_path):

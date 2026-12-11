@@ -5,7 +5,7 @@ takes about 40 seconds (measured 2026-11-21 on the delivered run), so it is buil
 request for it and then served from disk.
 
 A file is named by its kind (ADR-046) and by what it was built from: the store's file id of the
-forecast and, for a history or mixed file, of the history too (`source_file_id`, stamped on a
+forecast and, for a history file, of the history too (`source_file_id`, stamped on a
 dataset where it is loaded: `CrafdDiskCacheManager.read` and the history's direct download). A
 history file depends on the forecast as well: its place names and its last month follow it.
 Every key and the last-good fallback load the same delivery under the same id, so they share one
@@ -36,10 +36,11 @@ logger = logging.getLogger(__name__)
 # A scratch or one-request file older than this is no running build's or request's.
 STALE_SECONDS = 3600
 
-# The level and outcome codes a file name may contain, mapped to themselves. A name is built from
+# The kind, level and outcome codes a file name may contain, mapped to themselves. A name is built from
 # the value found here, never from the text a request sent, so no request can steer a path.
 _LEVEL_NAMES = {level: level for level in outcome_table.LEVELS}
 _OUTCOME_NAMES = {outcome: outcome for outcome in schema.SERIES}
+_KIND_NAMES = {kind: kind for kind in bulk_file.KINDS}
 
 # Store ids are letters, digits and a few marks; anything else is not used in a file name.
 _SAFE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -50,8 +51,7 @@ def _kept_name(kind: str, outcome: str, level: str, forecast_id: str, history_id
     place it is written, so building and removing files cannot disagree about it. A forecast file
     names the forecast only; "+" is not allowed in an id, so no two pairs collide."""
     delivery = forecast_id if kind == "forecast" else f"{forecast_id}+{history_id}"
-    prefix = "" if kind == "mixed" else f"{kind}_"
-    return f"{prefix}{outcome}_{level}__{delivery}.parquet"
+    return f"{kind}_{outcome}_{level}__{delivery}.parquet"
 
 
 def _ids_needed(kind: str, forecast_ds, historical_ds) -> tuple:
@@ -83,13 +83,14 @@ class BulkFiles:
         store id) is the caller's to remove once it has been sent.
         """
         level_name, outcome_name = _LEVEL_NAMES.get(level), _OUTCOME_NAMES.get(outcome)
-        if level_name is None or outcome_name is None or kind not in bulk_file.KINDS:
+        kind_name = _KIND_NAMES.get(kind)
+        if level_name is None or outcome_name is None or kind_name is None:
             raise ValueError(f"unknown kind, level or outcome: {kind!r}, {level!r}, {outcome!r}")
-        ids = _ids_needed(kind, forecast_ds, historical_ds)
+        ids = _ids_needed(kind_name, forecast_ds, historical_ds)
         self._directory.mkdir(parents=True, exist_ok=True)
         if None in ids:
             logger.warning("%s bulk file for %s %s built for one request: no store id",
-                           kind, level_name, outcome_name)
+                           kind_name, level_name, outcome_name)
             handle, scratch = tempfile.mkstemp(dir=self._directory, suffix=".once.parquet")
             os.close(handle)
             try:
@@ -100,7 +101,7 @@ class BulkFiles:
             return Path(scratch), False
 
         history_id = ids[1] if len(ids) > 1 else None
-        path = self._directory / _kept_name(kind, outcome_name, level_name, ids[0], history_id)
+        path = self._directory / _kept_name(kind_name, outcome_name, level_name, ids[0], history_id)
         if path.exists():
             return path, True
         # Written under a temporary name and renamed when complete, so a failed build never
@@ -124,14 +125,15 @@ class BulkFiles:
         left: a file may vanish between listing and removing it (another build renames it).
 
         A pair whose history is None keeps only that forecast's forecast files: with no history
-        loaded, the history and mixed files of any delivery are removed, and rebuilt by the loader
-        when the history loads again."""
+        loaded, the history files of any delivery are removed, and rebuilt by the loader when the
+        history loads again."""
         keep_names = set()
         for forecast_ds, historical_ds in keep:
             for kind in bulk_file.KINDS:
                 ids = _ids_needed(kind, forecast_ds, historical_ds)
                 if None not in ids:
-                    keep_names |= {_kept_name(kind, o, lv, ids[0], ids[1] if len(ids) > 1 else None)
+                    keep_names |= {_kept_name(_KIND_NAMES[kind], o, lv, ids[0],
+                                              ids[1] if len(ids) > 1 else None)
                                    for o in _OUTCOME_NAMES for lv in _LEVEL_NAMES}
         if not self._directory.exists():
             return
