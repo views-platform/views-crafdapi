@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from views_crafdapi.data_checks import (
+    check_history_file,
     DataCheckError, check_forecast_age, check_forecast_month_fits_its_date, check_forecast_summaries,
     check_bulk_file_complete, check_files_agree, check_horizon, check_levels_add_up, check_months,
     check_newest_delivery_served,
@@ -436,3 +437,25 @@ class TestFilesAgree:
     def test_no_files_fails(self):
         with pytest.raises(DataCheckError, match="no files"):
             check_files_agree({})
+
+
+# --- check_history_file (ADR-046 §4) ---------------------------------------------------------------
+
+def _history(*months):
+    return pd.DataFrame({"month": list(months), "sb_actual": [1.0] * len(months)})
+
+
+def test_a_history_ending_the_month_before_the_forecast_passes_in_any_row_order():
+    assert "2026-05 to 2026-06" in check_history_file(_history("2026-06", "2026-05"), "2026-07", "2026-06")
+
+
+@pytest.mark.parametrize("table,header,words", [
+    (_history("2026-06", "2026-07"), "2026-07", "a forecast month"),
+    (_history("2026-04", "2026-05"), "2026-05", "not the month before"),
+    (_history("2026-05", "2026-06"), "2026-05", "its header says"),
+    (_history("2026-05", "2026-06"), None, "its header says"),
+    (_history(), "2026-06", "no months"),
+])
+def test_a_history_file_that_does_not_meet_the_forecast_fails(table, header, words):
+    with pytest.raises(DataCheckError, match=words):
+        check_history_file(table, "2026-07", header)

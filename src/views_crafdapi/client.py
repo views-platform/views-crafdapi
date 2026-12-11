@@ -17,6 +17,11 @@ _DROPPED = (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
             requests.exceptions.ChunkedEncodingError)
 
 
+# Where a bulk file came from (ADR-046 §1). Each kind of file must carry its own.
+_SOURCE_HEADERS = ("X-Forecast-Run", "X-Forecast-Made-In", "X-History-Last-Month")
+_REQUIRED_HEADER = {"forecast": "X-Forecast-Made-In", "history": "X-History-Last-Month"}
+
+
 class CrafdApiClient:
     """Stateless client for the VIEWS CRAF'd Prediction API."""
 
@@ -102,9 +107,14 @@ class CrafdApiClient:
         payload = self._get_json(f"slice/{level}/{outcome}", params=params)
         return pd.DataFrame.from_records(payload["rows"], columns=payload["columns"])
 
-    def download_bulk_to(self, level: str, outcome: str, path, *, wait_seconds: float = 60) -> str:
-        """Save one bulk file (``GET /bulk/{level}/{outcome}``) at ``path`` and return the month
-        the forecast was made in (the ``X-Forecast-Made-In`` header, such as ``"2026-11"``).
+    def download_bulk_to(self, kind: str, level: str, outcome: str, path, *,
+                         wait_seconds: float = 60) -> dict:
+        """Save one bulk file (``GET /bulk/{kind}/{level}/{outcome}``) at ``path`` and return
+        where it came from, as the file's headers:
+
+        - ``kind="forecast"``: the forecast months. ``{"X-Forecast-Made-In": "2026-11",
+          "X-Forecast-Run": "..."}`` (the run only when the service knows it).
+        - ``kind="history"``: the recorded months. ``{"X-History-Last-Month": "2026-10"}``.
 
         The file is written beside ``path`` and renamed only when complete, so an interrupted
         download never leaves a file that looks whole. A busy server (502, 503, 504) or a
@@ -113,7 +123,10 @@ class CrafdApiClient:
         """
         path = Path(path)
         partial = path.with_name(path.name + ".part")
-        route = f"/bulk/{level}/{outcome}"
+        route = f"/bulk/{kind}/{level}/{outcome}"
+        required = _REQUIRED_HEADER.get(kind)
+        if required is None:
+            raise ValueError(f"kind must be one of {sorted(_REQUIRED_HEADER)}, not {kind!r}")
         try:
             for attempt in (1, 2, 3):
                 try:
@@ -126,15 +139,16 @@ class CrafdApiClient:
                             raise RuntimeError(f"API error {response.status_code} on {route}: "
                                                f"{self._extract_detail(response)}")
                         else:
-                            made_in = response.headers.get("X-Forecast-Made-In")
-                            if not made_in:
-                                raise RuntimeError(f"{route} did not say which month the forecast "
-                                                   "was made in (no X-Forecast-Made-In header).")
+                            if not response.headers.get(required):
+                                raise RuntimeError(f"{route} did not say where it came from "
+                                                   f"(no {required} header).")
+                            source = {name: response.headers[name] for name in _SOURCE_HEADERS
+                                      if response.headers.get(name)}
                             with open(partial, "wb") as out:
                                 for chunk in response.iter_content(chunk_size=1 << 20):
                                     out.write(chunk)
                             partial.replace(path)
-                            return made_in
+                            return source
                 except _DROPPED:
                     if attempt == 3:
                         raise
@@ -143,15 +157,15 @@ class CrafdApiClient:
         finally:
             partial.unlink(missing_ok=True)   # never leave a partial file behind
 
-    def download_bulk(self, level: str, outcome: str, months: list[str] | None = None,
-                      columns: list[str] | None = None) -> tuple[pd.DataFrame, str]:
-        """One bulk file as a DataFrame, and the month the forecast was made in.
+    def download_bulk(self, kind: str, level: str, outcome: str, months: list[str] | None = None,
+                      columns: list[str] | None = None) -> tuple[pd.DataFrame, dict]:
+        """One bulk file as a DataFrame, and where it came from (as ``download_bulk_to``).
 
-        The file is saved to a temporary file first (the grid file is about 130 MB); with
+        The file is saved to a temporary file first (a grid history file is about 120 MB); with
         ``months`` and ``columns``, only those are read from it. Retries as ``download_bulk_to``.
         """
         with tempfile.TemporaryDirectory() as folder:   # private to this user, removed after
             name = Path(folder) / "bulk.parquet"
-            made_in = self.download_bulk_to(level, outcome, name)
+            source = self.download_bulk_to(kind, level, outcome, name)
             filters = [("month", "in", list(months))] if months else None
-            return pd.read_parquet(name, columns=columns, filters=filters), made_in
+            return pd.read_parquet(name, columns=columns, filters=filters), source
