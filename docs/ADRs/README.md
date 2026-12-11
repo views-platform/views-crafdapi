@@ -132,6 +132,9 @@ These must comply with the constitutional ADRs above.
 - **[ADR-045](active/045_alerts_go_to_one_mailbox.md)** — crafdapi's alerts go to one mailbox, from two Better Stack monitors, with no second recipient for now  
   Not yet read and accepted by the maintainer. crafdapi is in service; every alert goes to one mailbox used only for alerts, the Better Stack account's address; no second recipient for now (amends ADR-032 G3); two monitors, `views-crafdapi - answers` on `/ping` and `views-crafdapi - forecast current` on `/health` with our reader key; no GitHub job raises alarms or holds a key (extends ADR-041).
 
+- **[ADR-046](active/046_one_bulk_file_per_level_and_target.md)** — One bulk file per level and target, with forecast and history kept apart  
+  Decided 2026-12-11, not yet built. A forecast file and a history file for each level and outcome (18 today); a new target adds files and never changes existing ones; history will carry the forecast's summary columns once it comes as draws; the forecast stays served when the history is missing. Supersedes ADR-043 §1 and §3.
+
 ---
 
 ## Recommended Adoption Order
