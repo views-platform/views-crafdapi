@@ -3,7 +3,7 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
-## Release 0.10.0 (forecast and recorded deaths in separate files)
+## 2026-12-11 (release 0.10.0): forecast and recorded deaths in separate files
 
 - **Two bulk files per outcome and level instead of one.**
   - `GET /bulk/forecast/{level}/{outcome}`: the forecast months and the summary columns.
