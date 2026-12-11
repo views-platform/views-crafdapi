@@ -18,6 +18,17 @@ thoughts, wishes or feedback, write to us at views-platform@prio.org.)
 When the columns change, we update this page and record the change in the
 [changelog](CHANGELOG.md).
 
+## Which file holds which columns
+
+Each outcome and level has two bulk files (see the [partner guide](README.md)):
+
+- **the forecast file** (`/bulk/forecast/{level}/{outcome}`): the place and month columns, then the
+  summary columns and `n_draws`, for the forecast months;
+- **the recorded-deaths file** (`/bulk/history/{level}/{outcome}`): the place and month columns,
+  then `s_actual`, for the months before the forecast.
+
+A slice has all of these columns, for whichever months you ask for.
+
 ## Columns that say which place and month a row is about
 
 Every row, at every level, has:
@@ -81,7 +92,7 @@ outcomes, each with its own set of columns. Every such change is recorded in the
 | `s_mean` | The expected number of deaths: the average over all draws, including those with no deaths. | deaths |
 | `s_mean_if_any`, `s_median_if_any` | How many deaths there would be if there are any: the average and the middle value over the draws with at least one death. | deaths |
 | `s_severe_scenario` | The average of the worst 5% of the draws: what a bad month could realistically look like. Empty when there are fewer than 20 usable draws, because the worst 5% would then be a single draw. | deaths |
-| `s_actual` | The recorded number of deaths, for months before the forecast. Empty for the forecast's months. | deaths |
+| `s_actual` | The recorded number of deaths, for months before the forecast (see "Recorded deaths" below). In the recorded-deaths file only; in a slice it is empty for the forecast's months. | deaths |
 
 And one column for the whole row:
 
@@ -109,9 +120,29 @@ battle-related deaths, which is per year, not per month.
 - **The thresholds may change.** If they do, the column names change with them, and the change is
   recorded in the [changelog](CHANGELOG.md). So read the names from the data, rather than typing
   them into your code.
-- **The first forecast month shows no recorded deaths.** Recorded deaths arrive about a month
-  late, so when a forecast is made, its first month is only partly recorded. Rather than show a
-  misleading `0`, `s_actual` is empty for every forecast month, that one included.
+- **The first forecast month shows no recorded deaths.** The recorded deaths for a month are
+  published about three weeks after the month ends, and the forecast starts with the first month
+  not yet published. At most a few early reports exist for that month when the forecast is made,
+  so rather than show a misleading near-`0`, `s_actual` is empty for every forecast month.
+
+## Recorded deaths: what they are
+
+`s_actual` comes from the Uppsala Conflict Data Program (UCDP), assigned to PRIO-GRID cells and
+added up to regions and countries. Read it with these in mind:
+
+- **Past months change.** UCDP first publishes preliminary figures and later replaces them with
+  final ones, and some events are withdrawn. A month's recorded deaths can therefore differ between
+  two deliveries. Download the recorded-deaths file whole with each new forecast; do not keep an old
+  copy and add only the newest month.
+- **Region and country totals are sums over our grid cells.** Each cell belongs to the one country,
+  and the one region, that covers most of it. So the totals here are not UCDP's own country totals,
+  and will not always match figures published on UCDP's website.
+- **Some small countries have no cell of their own,** and so no rows. Their deaths are counted in
+  the country that covers most of each cell, for example The Gambia's in Senegal's and Luxembourg's
+  in Germany's. The files cover 202 countries and 2,432 admin-1 regions (counted on the delivery of
+  December 2026); regions without a cell of their own are likewise counted in a neighbour.
+- **Disputed areas** are assigned as FAO's map assigns them (see "ISO3 codes starting with `x`"
+  above).
 
 ## Adding up places or months yourself
 

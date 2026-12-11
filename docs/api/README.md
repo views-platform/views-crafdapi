@@ -27,8 +27,8 @@ summaries. Every change to either is recorded in the [changelog](CHANGELOG.md).
 **We recommend the bulk download.** It is usually faster, and less prone to error: everything in
 it comes from the same, most recent forecast.
 
-The bulk file also lists every place id and name, every month and every column name the API uses.
-Use those if you do need a smaller slice.
+The forecast file for a level also lists every place id and name, every forecast month and every
+column name the API uses. Use those if you do need a smaller slice.
 
 In the examples, `$CRAFD_KEY` stands for your key.
 
@@ -60,7 +60,7 @@ More outcomes may be added; each gets its own code.
 
 Every row at the admin-1 and country levels also carries the country's name and its ISO 3166
 three-letter code (such as `SDN`), for joining with other data. GAUL 2024 numbers countries differently from the older GAUL 2015, so
-an older GAUL table gives the wrong country. The bulk file for a level lists
+an older GAUL table gives the wrong country. The forecast file for a level lists
 every place id at that level, with its name.
 
 **Summary columns, not raw numbers.** In most places, in most months, there is little or no
@@ -93,35 +93,64 @@ above are examples, and any one of them may not be available at a given time. Ev
 recorded in the [changelog](CHANGELOG.md), and the [data dictionary](data_dictionary.md) always
 lists the columns available now.
 
-For past months, the recorded number of deaths is in its own column, so you can compare the forecast
-with what actually happened. The recorded numbers are added once they have been published: the
-first forecast month never shows recorded deaths, because only a sliver of that month has been
-reported when the forecast is made.
+For past months, the recorded number of deaths is in its own file (see below), so you can compare
+the forecast with what actually happened. The recorded deaths for a month are published about
+three weeks after the month ends, and the forecast starts with the first month that has not been
+published yet. So the first forecast month never shows recorded deaths: at most a few early reports
+exist for it when the forecast is made, and those are not shown.
 
 ## Bulk download (the fast way)
 
-One ready-made file per outcome and level, in Parquet format (a compact table format read by
-pandas, R's `arrow`, and most data tools).
+Ready-made files in Parquet format (a compact table format read by R's `arrow`, Python's `pyarrow`
+or `polars`, and most data tools). For every outcome and level there are two files:
 
-```
-GET /bulk/{level}/{outcome}
-```
+| File | Address | What it holds |
+|---|---|---|
+| The forecast | `GET /bulk/forecast/{level}/{outcome}` | Every place, every forecast month, the summary columns |
+| The recorded deaths | `GET /bulk/history/{level}/{outcome}` | Every place, every month since January 1990 up to the month before the forecast, the recorded deaths |
 
-Example: state-based violence for every admin-1 region.
+With three outcomes and three levels that is 18 files. A new outcome adds its own files; the files
+you already use do not change because of it.
+
+Example: the forecast of state-based violence for every admin-1 region, and the recorded deaths
+for the same regions.
 
 ```bash
-curl -H "X-API-Key: $CRAFD_KEY" -o sb_admin1.parquet \
-  https://crafdapi.viewsforecasting.org/bulk/admin1/sb
+curl -H "X-API-Key: $CRAFD_KEY" -o forecast_sb_admin1.parquet \
+  https://crafdapi.viewsforecasting.org/bulk/forecast/admin1/sb
+curl -H "X-API-Key: $CRAFD_KEY" -o history_sb_admin1.parquet \
+  https://crafdapi.viewsforecasting.org/bulk/history/admin1/sb
 ```
 
-A file holds the same table as a slice with no options: every place and every month. Months before
-the forecast are recorded months: they have the recorded deaths, and their summary columns are empty.
-Forecast months have the summary columns, and their recorded-deaths column is empty. To keep only
-one kind, filter on whichever column is filled, or on `month_id`.
+**The forecast file** holds the same rows and values as a slice of the forecast months: the place,
+the month, and the summary columns. It has no recorded-deaths column.
 
-The month the forecast was made in is sent with the file, in the response header
-`X-Forecast-Made-In` (for example `2026-07`). It is also the first month whose forecast columns are
-filled.
+**The recorded-deaths file** holds the place, the month, and `{outcome}_actual`, the recorded number
+of deaths. At admin-1 and country level it is the grid cells' recorded deaths added up, so the totals
+agree across the three levels. **Download it whole with every new forecast:** past months are
+revised after they are first published (preliminary figures are replaced by final ones, and some
+events are withdrawn), so an old copy plus the newest month is not the same as a new copy.
+
+To put the two together, join them on the place id and `month_id`, or stack them: they never share a
+month, because the recorded deaths end the month before the forecast starts.
+
+**Where each file came from** is sent with it, in response headers:
+
+| Header | On | Example | Meaning |
+|---|---|---|---|
+| `X-Forecast-Made-In` | forecast files | `2026-12` | The month the forecast was made in, which is its first month |
+| `X-Forecast-Run` | forecast files | `chrome_box_forecasting_20261201_044415` | The forecast's own name, when the service knows it |
+| `X-History-Last-Month` | recorded-deaths files | `2026-11` | The last month the file holds |
+
+Normally `X-History-Last-Month` is the month before `X-Forecast-Made-In`. If it is earlier, the
+recorded deaths are behind the forecast for now, and the months in between have neither.
+
+If the recorded deaths cannot be loaded for a while, the forecast files are still served, and the
+recorded-deaths files answer `503` until they are back.
+
+**The old address `GET /bulk/{level}/{outcome}`** served both kinds of month in one file. It was
+retired in version 0.10.0. Until 31 March 2027 it answers `410` with the two new addresses for that
+level and outcome; after that, `404`.
 
 ## Slices (a smaller piece)
 
@@ -155,8 +184,9 @@ curl -H "X-API-Key: $CRAFD_KEY" \
 | Answer | Meaning |
 |---|---|
 | `401` | The key is missing, wrong, or no longer valid. Contact VIEWS. |
-| `404` | That level or outcome does not exist. Check the codes above. |
-| `413` | The slice asks for too much at once. Ask for fewer places or months, or use the bulk download for the same level and outcome. |
+| `404` | That kind of file, level or outcome does not exist. The answer names the ones that do. |
+| `410` | The old bulk address, retired in version 0.10.0. The answer names the two addresses to use instead. |
+| `413` | The slice asks for too much at once. Ask for fewer places or months, or use the bulk files for the same level and outcome. |
 | `422` | An option is written wrong, for example a month not written `2027-01`. |
 | `503` | The forecast, or the recorded deaths, are not available right now. Try again later. |
 | `500`, `502`, `504` or no answer | A problem on our side. Try again later; contact VIEWS if it lasts. |

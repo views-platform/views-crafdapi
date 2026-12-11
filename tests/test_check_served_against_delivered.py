@@ -83,3 +83,13 @@ def test_the_grid_file_is_downloaded_once_per_outcome(tmp_path, monkeypatch):
     monkeypatch.setattr(check.requests, "get", lambda *a, **k: calls.append(a) or real_get(*a, **k))
     assert check.compare(first, "http://x", "key", 10)[0] and check.compare(second, "http://x", "key", 10)[0]
     assert len(calls) == 1
+
+
+def test_the_grid_forecast_file_is_downloaded(monkeypatch):
+    """ADR-046: the delivered draws are compared with the forecast file, not the retired address."""
+    urls = []
+    resp = SimpleNamespace(content=b"x", raise_for_status=lambda: None)
+    monkeypatch.setattr(check.requests, "get", lambda url, headers=None, timeout=None: urls.append(url) or resp)
+    monkeypatch.setattr(check, "_GRID_FILES", {})
+    check._grid_file("http://x", "key", "ns", 10.0)
+    assert urls == ["http://x/bulk/forecast/grid/ns"]

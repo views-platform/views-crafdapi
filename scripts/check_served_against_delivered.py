@@ -4,8 +4,8 @@
 For each delivered forecast shard given (one outcome, one month, every draw of every grid cell),
 recompute each cell's expected deaths (the mean of its draws), its chance of any deaths (the
 share of draws above 0) and its number of draws, straight from the shard with pyarrow and pandas,
-none of the service's own code, and compare them with the grid bulk file the API serves for that
-outcome and month. The grid bulk file is downloaded once per outcome.
+none of the service's own code, and compare them with the grid forecast file the API serves for that
+outcome and month (`/bulk/forecast/grid/{outcome}`). It is downloaded once per outcome.
 
 Run on the server after a delivery, with our reader key typed at a hidden prompt:
 
@@ -54,9 +54,9 @@ _GRID_FILES: dict = {}
 
 
 def _grid_file(base: str, key: str, outcome: str, timeout: float) -> bytes:
-    """The served grid bulk file for an outcome, downloaded once per run of this script."""
+    """The served grid forecast file for an outcome, downloaded once per run of this script."""
     if outcome not in _GRID_FILES:
-        r = requests.get(f"{base}/bulk/grid/{outcome}", headers={"X-API-Key": key}, timeout=timeout)
+        r = requests.get(f"{base}/bulk/forecast/grid/{outcome}", headers={"X-API-Key": key}, timeout=timeout)
         r.raise_for_status()
         _GRID_FILES[outcome] = r.content
     return _GRID_FILES[outcome]

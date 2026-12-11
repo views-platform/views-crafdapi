@@ -3,6 +3,29 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## 2026-12-11 (release 0.10.0): forecast and recorded deaths in separate files
+
+- **Two bulk files per outcome and level instead of one.**
+  - `GET /bulk/forecast/{level}/{outcome}`: the forecast months and the summary columns.
+  - `GET /bulk/history/{level}/{outcome}`: the months since January 1990 up to the month before
+    the forecast, with the recorded deaths (`{outcome}_actual`).
+
+  With three outcomes and three levels that is 18 files. A forecast file no longer carries an empty
+  `{outcome}_actual` column, and a recorded-deaths file carries no summary columns.
+- **Each file says where it came from,** in headers:
+  - forecast files: `X-Forecast-Made-In`, and `X-Forecast-Run`, the forecast's own name, when it is
+    known;
+  - recorded-deaths files: `X-History-Last-Month`.
+- **The forecast is served even when the recorded deaths are not available.** Only the
+  recorded-deaths files then answer `503`.
+- **The old address `GET /bulk/{level}/{outcome}` is retired.** Until 31 March 2027 it answers `410`
+  with the two new addresses; after that, `404`. A slice too large to send (`413`) now names the two
+  new files.
+- **The Python client takes the kind of file first:** `client.download_bulk("forecast", level,
+  outcome)` and `client.download_bulk_to("history", level, outcome, path)`. They return the file's
+  headers instead of the month alone. Update the package before running a new notebook.
+- The slice is unchanged: it still answers recorded and forecast months in one table.
+
 ## 2026-11-29 (release 0.9.0)
 
 - **The Python client downloads bulk files.** `client.download_bulk(level, outcome)` returns one

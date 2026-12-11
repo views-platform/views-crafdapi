@@ -206,23 +206,31 @@ class ForecastLoader:
         raise RuntimeError(f"no matching {category} on disk to hand over safely")
 
     def _build_bulk_files(self, forecast, history) -> None:
-        """Build the nine bulk files before the hand-over, so no partner waits for one. A file
+        """Build the bulk files before the hand-over, so no partner waits for one (ADR-046): a
+        forecast file per level and outcome always, and a history file where the history holds
+        the outcome and has months before the forecast. Without a history the forecast files are still built and served. A file
         that fails is logged and built on its first download instead."""
-        if history is None:
-            return
         for outcome in outcome_table.outcomes(forecast):
-            if outcome_table.target_for(history, outcome) is None:
-                continue
+            kinds = ["forecast"]
+            try:   # a broken history must never keep the forecast from being served (ADR-046 §5)
+                if (history is not None and outcome_table.target_for(history, outcome) is not None
+                        and outcome_table.recorded_months(forecast, history)):
+                    kinds.append("history")
+            except Exception as e:
+                logger.error("loader: history bulk files for %s not built: %r", outcome, e)
             for level in outcome_table.LEVELS:
-                if self._stopping.is_set():
-                    return
-                try:
-                    self._bulk_files.get(
-                        forecast, history, level, outcome,
-                        build=lambda p, lv=level, oc=outcome: write_bulk_file(p, forecast, history, lv, oc),
-                    )
-                except Exception as e:
-                    logger.error("loader: bulk file %s %s not built: %r", level, outcome, e)
+                for kind in kinds:
+                    if self._stopping.is_set():
+                        return
+                    source = history if kind == "history" else None
+                    try:
+                        self._bulk_files.get(
+                            forecast, source, level, outcome, kind=kind,
+                            build=lambda p, lv=level, oc=outcome, k=kind, h=source: write_bulk_file(
+                                p, forecast, h, lv, oc, kind=k),
+                        )
+                    except Exception as e:
+                        logger.error("loader: %s bulk file %s %s not built: %r", kind, level, outcome, e)
 
     async def run(self, minutes: float) -> None:
         """Check at start, then every `minutes`, in a worker thread. Runs until cancelled."""

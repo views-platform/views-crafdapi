@@ -271,48 +271,96 @@ def test_no_served_run_passes_unless_one_is_expected():
     assert not smoke.check_served_run(_Client(health={}), "chrome_box_x").ok
 
 
-def _bulk_response(table, made_in="2026-07"):
+def _bulk_response(table, made_in="2026-07", last_month=None):
+    """A forecast file's answer, or a history file's when `last_month` is given."""
     import io
     buf = io.BytesIO()
     table.to_parquet(buf)
-    r = SimpleNamespace(status_code=200, content=buf.getvalue(), headers={"X-Forecast-Made-In": made_in})
+    headers = {"X-History-Last-Month": last_month} if last_month else {"X-Forecast-Made-In": made_in}
+    r = SimpleNamespace(status_code=200, content=buf.getvalue(), headers=headers)
     r.raise_for_status = lambda: None
     r.iter_content = lambda chunk_size: [r.content]
     return r
 
 
-def _country_table(draws=1024, country_total=7.0, recorded_total=5.0):
-    rows = [{"month": "2026-06", "country_code": 1, "sb_actual": recorded_total, "sb_mean": float("nan")}]
-    rows += [{"month": m, "country_code": 1, "sb_p_gt0": 0.5, "sb_p_gt25": 0.2, "sb_p_gt100": 0.1,
-              "sb_p_gt500": 0.0, "sb_p_gt1000": 0.0, "sb_mean": country_total, "n_draws": draws,
-              "sb_actual": float("nan")} for m in ("2026-07", "2026-08")]
-    return pd.DataFrame(rows)
+def _country_table(draws=1024, country_total=7.0):
+    """The country forecast file: two forecast months, no recorded deaths (ADR-046 §3)."""
+    return pd.DataFrame([{"month": m, "country_code": 1, "sb_p_gt0": 0.5, "sb_p_gt25": 0.2, "sb_p_gt100": 0.1,
+                          "sb_p_gt500": 0.0, "sb_p_gt1000": 0.0, "sb_mean": country_total, "n_draws": draws}
+                         for m in ("2026-07", "2026-08")])
+
+
+def _country_history(recorded_total=5.0, months=("2026-05", "2026-06")):
+    """The country history file: recorded months before the forecast (ADR-046 §4)."""
+    return pd.DataFrame({"month": list(months), "country_code": [1] * len(months),
+                         "sb_actual": [4.0] * (len(months) - 1) + [recorded_total]})
 
 
 def _region_tables():
     """Grid cells (two regions, one cell in the country but no region) and admin-1 regions whose
-    totals agree with a country of 7.0 expected and 5.0 recorded deaths."""
-    grid = pd.DataFrame({"month": ["2026-07"] * 3 + ["2026-06"] * 3,
-                         "admin1_code": [1, 2, None, 1, 2, None], "country_code": [1, 1, 1, 1, 1, 1],
-                         "sb_mean": [3.0, 3.0, 1.0] + [float("nan")] * 3,
-                         "sb_actual": [float("nan")] * 3 + [2.0, 2.0, 1.0]})
-    admin1 = pd.DataFrame({"month": ["2026-07", "2026-07", "2026-06", "2026-06"], "admin1_code": [1, 2, 1, 2],
-                           "sb_mean": [3.0, 3.0, float("nan"), float("nan")],
-                           "sb_actual": [float("nan"), float("nan"), 2.0, 2.0]})
-    return grid, admin1
+    totals agree with a country of 7.0 expected and 5.0 recorded deaths: forecast files, then
+    history files."""
+    grid_fc = pd.DataFrame({"month": ["2026-07"] * 3, "admin1_code": [1, 2, None], "country_code": [1, 1, 1],
+                            "sb_mean": [3.0, 3.0, 1.0]})
+    grid_h = pd.DataFrame({"month": ["2026-06"] * 3, "admin1_code": [1, 2, None], "country_code": [1, 1, 1],
+                           "sb_actual": [2.0, 2.0, 1.0]})
+    admin1_fc = pd.DataFrame({"month": ["2026-07", "2026-07"], "admin1_code": [1, 2], "sb_mean": [3.0, 3.0]})
+    admin1_h = pd.DataFrame({"month": ["2026-06", "2026-06"], "admin1_code": [1, 2], "sb_actual": [2.0, 2.0]})
+    return grid_fc, grid_h, admin1_fc, admin1_h
 
 
-def _patch_bulk(monkeypatch, country=None, grid=None, admin1=None):
-    g, a = _region_tables()
-    _patch_get(monkeypatch, {"/bulk/country/sb": _bulk_response(country if country is not None else _country_table()),
-                             "/bulk/grid/sb": _bulk_response(grid if grid is not None else g),
-                             "/bulk/admin1/sb": _bulk_response(admin1 if admin1 is not None else a)})
+def _patch_bulk(monkeypatch, country=None, history=None, grid=None, last_month="2026-06"):
+    grid_fc, grid_h, admin1_fc, admin1_h = _region_tables()
+    h = history if history is not None else _country_history()
+    _patch_get(monkeypatch, {
+        "/bulk/forecast/country/sb": _bulk_response(country if country is not None else _country_table()),
+        "/bulk/history/country/sb": _bulk_response(h, last_month=last_month),
+        "/bulk/forecast/grid/sb": _bulk_response(grid if grid is not None else grid_fc),
+        "/bulk/history/grid/sb": _bulk_response(grid_h, last_month="2026-06"),
+        "/bulk/forecast/admin1/sb": _bulk_response(admin1_fc),
+        "/bulk/history/admin1/sb": _bulk_response(admin1_h, last_month="2026-06"),
+    })
 
 
 def test_data_checks_pass_on_right_data(monkeypatch):
     _patch_bulk(monkeypatch)
     results = smoke.check_data("http://x", "key", 1024, 10.0)
-    assert len(results) == 4 and all(r.ok for r in results), results
+    assert [r.name for r in results] == ["data: months", "data: summaries", "data: history",
+                                         "data: sb_mean adds up", "data: sb_actual adds up"]
+    assert all(r.ok for r in results), results
+
+
+def test_data_checks_fail_when_the_history_file_holds_a_forecast_month(monkeypatch):
+    _patch_bulk(monkeypatch, history=_country_history(months=("2026-06", "2026-07")), last_month="2026-07")
+    results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
+    assert not results["data: history"].ok and "forecast month" in results["data: history"].detail
+
+
+def test_data_checks_fail_when_the_history_ends_early(monkeypatch):
+    _patch_bulk(monkeypatch, history=_country_history(months=("2026-04", "2026-05")), last_month="2026-05")
+    results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
+    assert not results["data: history"].ok and "not the month before" in results["data: history"].detail
+
+
+def test_an_unreachable_history_file_fails_only_the_history_checks(monkeypatch):
+    """The forecast file's own checks still run and pass."""
+    _patch_bulk(monkeypatch)
+    real = smoke.requests.get
+    def get(url, **kw):
+        if "/bulk/history/" in url:
+            raise requests.exceptions.ConnectionError("refused")
+        return real(url, **kw)
+    monkeypatch.setattr(smoke.requests, "get", get)
+    monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
+    results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
+    assert results["data: months"].ok and results["data: summaries"].ok and results["data: sb_mean adds up"].ok
+    assert not results["data: history"].ok and not results["data: sb_actual adds up"].ok
+
+
+def test_data_checks_fail_when_the_history_header_disagrees_with_its_file(monkeypatch):
+    _patch_bulk(monkeypatch, last_month="2026-05")
+    results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
+    assert not results["data: history"].ok and "header" in results["data: history"].detail
 
 
 def test_data_checks_fail_on_the_wrong_number_of_draws(monkeypatch):
@@ -329,7 +377,7 @@ def test_data_checks_fail_when_the_forecast_does_not_add_up(monkeypatch):
 
 def test_data_checks_fail_when_the_recorded_deaths_do_not_add_up(monkeypatch):
     """The recorded deaths are checked in the month before the forecast starts (2026-06)."""
-    _patch_bulk(monkeypatch, country=_country_table(recorded_total=6.0))
+    _patch_bulk(monkeypatch, history=_country_history(recorded_total=6.0))
     results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
     assert not results["data: sb_actual adds up"].ok and results["data: sb_mean adds up"].ok
 
@@ -340,14 +388,14 @@ def test_a_malformed_bulk_file_is_a_failed_check_not_a_crash(monkeypatch):
     assert not results["data: summaries"].ok
 
 
-def test_an_unreachable_grid_file_fails_the_levels_check(monkeypatch):
+def test_an_unreadable_grid_file_fails_its_levels_check_only(monkeypatch):
     _patch_bulk(monkeypatch, grid=pd.DataFrame({"x": [1]}))   # no month column: unreadable for the check
     results = {r.name: r for r in smoke.check_data("http://x", "key", None, 10.0)}
-    assert not results["data: levels"].ok
+    assert not results["data: sb_mean adds up"].ok and results["data: sb_actual adds up"].ok
 
 
 def test_data_checks_report_an_unreachable_bulk_file(monkeypatch):
-    _patch_get(monkeypatch, {"/bulk/country/sb": requests.exceptions.ConnectionError("refused")})
+    _patch_get(monkeypatch, {"/bulk/forecast/country/sb": requests.exceptions.ConnectionError("refused")})
     results = smoke.check_data("http://x", "key", None, 10.0)
     assert len(results) == 1 and not results[0].ok
 
@@ -398,8 +446,8 @@ def test_a_bulk_download_retries_once_after_a_dropped_connection(monkeypatch):
         return good
     monkeypatch.setattr(smoke.requests, "get", get)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
-    table, made_in = smoke._read_bulk("http://x", "key", "country", 10.0)
-    assert len(calls) == 2 and made_in == "2026-07" and len(table) == 3
+    table, headers = smoke._read_bulk("http://x", "key", "forecast", "country", 10.0)
+    assert len(calls) == 2 and headers["X-Forecast-Made-In"] == "2026-07" and len(table) == 2
 
 
 def test_a_bulk_download_retries_once_after_a_502(monkeypatch):
@@ -412,5 +460,6 @@ def test_a_bulk_download_retries_once_after_a_502(monkeypatch):
         return bad if len([c for c in calls if c != "closed"]) == 1 else good
     monkeypatch.setattr(smoke.requests, "get", get)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
-    table, made_in = smoke._read_bulk("http://x", "key", "country", 10.0)
-    assert calls.count("closed") == 1 and made_in == "2026-07" and len(table) == 3
+    table, headers = smoke._read_bulk("http://x", "key", "forecast", "country", 10.0)
+    assert calls.count("closed") == 1 and headers["X-Forecast-Made-In"] == "2026-07" and len(table) == 2
+    assert calls[0] == "http://x/bulk/forecast/country/sb"

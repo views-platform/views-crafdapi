@@ -70,7 +70,7 @@ recorded deaths), and the monitor would alarm from the start.
    release) the service answers before its first load is done, and `/health` reads `degraded`
    (`forecast_loaded: false`) for under a minute from the disk cache. Without the delay, every
    release would send a false alarm. (The very first delivery, with nothing loaded before it,
-   takes about an hour at 1,024 draws, far beyond this delay: expect the alarm then, see
+   took about 16 minutes at 1,024 draws, beyond this delay: expect the alarm then, see
    `RELEASE_RUNBOOK.md` section 1.)
 6. **How should we escalate incidents?** As for `views-crafdapi - answers`: the primary responder,
    by e-mail only; if not acknowledged, Do nothing.

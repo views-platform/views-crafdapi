@@ -161,9 +161,12 @@ class TestTimeout:
 class _Download:
     """Stands in for a streamed ``requests.get`` answer."""
 
-    def __init__(self, status=200, body=b"", made_in="2026-11", breaks=False, detail="no such file"):
+    def __init__(self, status=200, body=b"", made_in="2026-11", breaks=False, detail="no such file",
+                 headers=None):
         self.status_code, self.ok = status, status == 200
-        self.headers = {"X-Forecast-Made-In": made_in} if made_in else {}
+        self.headers = dict(headers) if headers is not None else (
+            {"X-Forecast-Made-In": made_in, "X-Forecast-Run": "run_1"} if made_in else {})
+        self.headers["Content-Type"] = "application/vnd.apache.parquet"   # never returned as a source
         self._body, self._breaks, self.text = body, breaks, detail
 
     def __enter__(self):
@@ -192,16 +195,17 @@ class TestDownloadBulk:
     def test_saves_the_file_and_returns_the_month(self, mock_get, client, tmp_path):
         mock_get.return_value = _Download(body=b"abcdef")
         target = tmp_path / "country_sb.parquet"
-        assert client.download_bulk_to("country", "sb", target) == "2026-11"
+        assert client.download_bulk_to("forecast", "country", "sb", target) == {
+            "X-Forecast-Made-In": "2026-11", "X-Forecast-Run": "run_1"}
         assert target.read_bytes() == b"abcdef" and list(tmp_path.iterdir()) == [target]
-        assert mock_get.call_args.args == ("http://localhost:8080/bulk/country/sb",)
+        assert mock_get.call_args.args == ("http://localhost:8080/bulk/forecast/country/sb",)
         assert mock_get.call_args.kwargs["headers"] == {"X-API-Key": "test-api-key"}
 
     @pytest.mark.parametrize("status", [502, 503, 504])
     @patch("views_crafdapi.client.requests.get")
     def test_a_busy_server_is_tried_again(self, mock_get, client, tmp_path, status):
         mock_get.side_effect = [_Download(status), _Download(status), _Download(body=b"abcdef")]
-        assert client.download_bulk_to("grid", "ns", tmp_path / "f", wait_seconds=0) == "2026-11"
+        assert client.download_bulk_to("forecast", "grid", "ns", tmp_path / "f", wait_seconds=0)["X-Forecast-Made-In"] == "2026-11"
         assert (tmp_path / "f").read_bytes() == b"abcdef"
 
     @patch("views_crafdapi.client.time.sleep")
@@ -210,53 +214,78 @@ class TestDownloadBulk:
         # Busy once, then no answer at all, then the file: two waits of the default minute.
         mock_get.side_effect = [_Download(503), requests.exceptions.ConnectionError("refused"),
                                 _Download(body=b"abcdef")]
-        client.download_bulk_to("grid", "sb", tmp_path / "f")
+        client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f")
         assert [call.args for call in mock_sleep.call_args_list] == [(60,), (60,)]
         assert mock_get.call_args.kwargs["stream"] is True and mock_get.call_args.kwargs["timeout"] == 600
 
         mock_get.side_effect = requests.exceptions.Timeout("slow")
         with pytest.raises(requests.exceptions.Timeout):
-            client.download_bulk_to("grid", "sb", tmp_path / "g", wait_seconds=0)
+            client.download_bulk_to("forecast", "grid", "sb", tmp_path / "g", wait_seconds=0)
         assert mock_get.call_count == 6   # three more tries, then the error
 
     @patch("views_crafdapi.client.requests.get")
     def test_a_server_busy_three_times_is_an_error(self, mock_get, client, tmp_path):
         mock_get.side_effect = [_Download(503, detail="loading")] * 3
-        with pytest.raises(RuntimeError, match="API error 503 on /bulk/grid/sb: loading"):
-            client.download_bulk_to("grid", "sb", tmp_path / "f", wait_seconds=0)
+        with pytest.raises(RuntimeError, match="API error 503 on /bulk/forecast/grid/sb: loading"):
+            client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f", wait_seconds=0)
         assert list(tmp_path.iterdir()) == []
 
     @patch("views_crafdapi.client.requests.get")
     def test_a_refusal_is_not_tried_again(self, mock_get, client, tmp_path):
         mock_get.return_value = _Download(401, detail="Invalid API key")
-        with pytest.raises(RuntimeError, match="API error 401 on /bulk/grid/sb: Invalid API key"):
-            client.download_bulk_to("grid", "sb", tmp_path / "f", wait_seconds=0)
+        with pytest.raises(RuntimeError, match="API error 401 on /bulk/forecast/grid/sb: Invalid API key"):
+            client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f", wait_seconds=0)
         assert mock_get.call_count == 1 and list(tmp_path.iterdir()) == []
 
     @patch("views_crafdapi.client.requests.get")
     def test_a_download_cut_off_is_tried_again_and_leaves_no_partial_file(self, mock_get, client, tmp_path):
         mock_get.side_effect = [_Download(body=b"abcdef", breaks=True), _Download(body=b"abcdef")]
-        client.download_bulk_to("grid", "sb", tmp_path / "f", wait_seconds=0)
+        client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f", wait_seconds=0)
         assert [p.name for p in tmp_path.iterdir()] == ["f"] and (tmp_path / "f").read_bytes() == b"abcdef"
 
         mock_get.side_effect = [_Download(body=b"abcdef", breaks=True)] * 3
         with pytest.raises(requests.exceptions.ChunkedEncodingError):
-            client.download_bulk_to("grid", "sb", tmp_path / "g", wait_seconds=0)
+            client.download_bulk_to("forecast", "grid", "sb", tmp_path / "g", wait_seconds=0)
         assert [p.name for p in tmp_path.iterdir()] == ["f"]   # no g, no g.part
 
     @patch("views_crafdapi.client.requests.get")
     def test_an_answer_without_the_forecast_month_is_refused(self, mock_get, client, tmp_path):
         mock_get.return_value = _Download(body=b"abcdef", made_in=None)
-        with pytest.raises(RuntimeError, match="did not say which month"):
-            client.download_bulk_to("grid", "sb", tmp_path / "f")
+        with pytest.raises(RuntimeError, match="no X-Forecast-Made-In header"):
+            client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f")
         assert list(tmp_path.iterdir()) == []
+
+    @patch("views_crafdapi.client.requests.get")
+    def test_a_history_file_returns_its_last_recorded_month(self, mock_get, client, tmp_path):
+        mock_get.return_value = _Download(body=b"abcdef", headers={"X-History-Last-Month": "2026-10"})
+        assert client.download_bulk_to("history", "admin1", "ns", tmp_path / "h") == {
+            "X-History-Last-Month": "2026-10"}
+        assert mock_get.call_args.args == ("http://localhost:8080/bulk/history/admin1/ns",)
+
+    @patch("views_crafdapi.client.requests.get")
+    def test_a_history_file_without_its_last_month_is_refused(self, mock_get, client, tmp_path):
+        """Each kind must carry its own header: a forecast header on a history file is not enough."""
+        mock_get.return_value = _Download(body=b"abcdef")   # forecast headers only
+        with pytest.raises(RuntimeError, match="no X-History-Last-Month header"):
+            client.download_bulk_to("history", "grid", "sb", tmp_path / "h")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_an_unknown_kind_is_refused_before_any_request(self, client, tmp_path):
+        with patch("views_crafdapi.client.requests.get") as mock_get:
+            with pytest.raises(ValueError, match="kind must be one of"):
+                client.download_bulk_to("mixed", "grid", "sb", tmp_path / "f")
+            mock_get.assert_not_called()
 
     @patch("views_crafdapi.client.requests.get")
     def test_the_table_with_months_and_columns_chosen(self, mock_get, client, tmp_path, monkeypatch):
         monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
         mock_get.return_value = _Download(body=_parquet_bytes())
-        table, made_in = client.download_bulk("country", "sb")
-        assert made_in == "2026-11" and table.shape == (2, 3)
-        table, _ = client.download_bulk("country", "sb", ["2026-12"], ["month", "sb_mean"])
+        table, source = client.download_bulk("forecast", "country", "sb")
+        assert source["X-Forecast-Made-In"] == "2026-11" and table.shape == (2, 3)
+        table, _ = client.download_bulk("forecast", "country", "sb", ["2026-12"], ["month", "sb_mean"])
         assert table.to_dict("list") == {"month": ["2026-12"], "sb_mean": [3.0]}
+        mock_get.return_value = _Download(body=_parquet_bytes(), headers={"X-History-Last-Month": "2026-10"})
+        _, source = client.download_bulk("history", "country", "sb")
+        assert source == {"X-History-Last-Month": "2026-10"}
+        assert mock_get.call_args.args == ("http://localhost:8080/bulk/history/country/sb",)
         assert list(tmp_path.iterdir()) == []   # the temporary copy is gone

@@ -1,6 +1,6 @@
 # Test Architecture
 
-The test suite has **1,295 tests across 103 files** (verified 2026-10-16 via `uv run pytest --collect-only -o addopts=""`), organized in 5 layers. *Earlier figures here — 674 across 53 (2026-06-26), then 1,126 across 95 (2026-08-15) — each drifted within weeks; a count nobody re-derives is a claim, not a measurement (ADR-014 §1).* Each layer catches a different class of bug; removing any layer creates a blind spot.
+The test suite has **1,525 tests across 93 files** (counted 2026-12-07 with `uv run pytest --collect-only -q`), organized in 5 layers. Earlier counts: 1,295 across 103 files (2026-10-16), before the removals of November 2026.
 
 > **Counts drift.** The totals below are a dated snapshot. Re-verify with the commands in [Verifying the counts](#verifying-the-counts) rather than trusting a stale number — and update this file when a story changes them.
 
@@ -8,13 +8,13 @@ The test suite has **1,295 tests across 103 files** (verified 2026-10-16 via `uv
 
 | Layer | Marker | Red/Beige/Green (ADR-005) | Tests | Proves |
 |-------|--------|---------------------------|-------|--------|
-| 1 — Storage I/O | `layer1_storage` | Beige / Red | 30 | Files upload, download, round-trip byte-identical; metadata dedup; cache hit/miss; session auth; failure modes return `OperationResult(success=False)`. **Cannot** prove fetched data is correct/served correctly. |
-| 2 — Data Processing | `layer2_data` | Green / Beige | 427 | DataFrames validated; aggregation math; MAP/HDI statistics; format-detection cascade; the `forecast/` package (ingestion, frames, summarize, geography, aggregate, serialize, conformance). |
-| 3 — HTTP API Contract | `layer3_http` | Beige / Red | 128 | Endpoints exist, correct status codes, response shapes match contract, query parsing, auth, error→HTTP-code mapping. |
-| 4 — Infrastructure | `layer4_infra` | Green / Beige | 514 | SDK normalization, cache bounds, import safety, deployment config, model-config loading, disk-cache versioning + concurrency. |
-| 5 — Audit & Regression | `layer5_audit` | Red | 57 | Prior bugs stay fixed; documented gaps tracked; SDK-compat assumptions hold; the `test_falsify_*` falsification suite. |
-| *(unmarked)* | *(none)* | — | 139 | Tests without a layer marker — many `test_falsify_*` probes, `test_client`, `test_time`, `test_cache_isolation`, etc. See [Marker hygiene](#marker-hygiene). |
-| **Total** | | | **1,295** | (counts in this table are from 2026-10-16; see the run below for today) |
+| 1 — Storage I/O | `layer1_storage` | Beige / Red | 0 | None left: the upload code went in November 2026 (#311), and the tests that needed a real key went with #338. The marker stays for a future storage test. |
+| 2 — Data Processing | `layer2_data` | Green / Beige | 374 | DataFrames validated; aggregation math; MAP/HDI statistics; format-detection cascade; the `forecast/` package (ingestion, frames, summarize, geography, aggregate, serialize, conformance). |
+| 3 — HTTP API Contract | `layer3_http` | Beige / Red | 170 | Endpoints exist, correct status codes, response shapes match contract, query parsing, auth, error→HTTP-code mapping. |
+| 4 — Infrastructure | `layer4_infra` | Green / Beige | 551 | SDK normalization, cache bounds, import safety, deployment config, model-config loading, disk-cache versioning + concurrency. |
+| 5 — Audit & Regression | `layer5_audit` | Red | 24 | Prior bugs stay fixed; documented gaps tracked; SDK-compat assumptions hold; the `test_falsify_*` falsification suite. |
+| *(unmarked)* | *(none)* | — | 406 | Tests without a layer marker — many `test_falsify_*` probes, `test_client`, `test_time`, `test_cache_isolation`, etc. See [Marker hygiene](#marker-hygiene). |
+| **Total** | | | **1,525** | counted 2026-12-07; a test counts once, under its own layer or as unmarked |
 
 The red/beige/green column is the ADR-005 taxonomy (adversarial / realistic-misuse / supportive); the `layerN` markers are the operational selectors. See `docs/ADRs/active/005_testing_as_mandatory_critical_infrastructure.md` for the taxonomy definitions and the five named beige decision-support scenarios.
 

@@ -33,7 +33,7 @@ import requests
 
 from views_crafdapi.client import CrafdApiClient
 from views_crafdapi.data_checks import (
-    DataCheckError, check_forecast_summaries, check_levels_add_up, check_months,
+    DataCheckError, check_forecast_summaries, check_history_file, check_levels_add_up, check_months,
 )
 
 _DEFAULT_URL = "https://crafdapi.viewsforecasting.org"
@@ -139,14 +139,14 @@ def _month_before(month: str) -> str:
 _LEVEL_COLUMNS = {"grid": ["month", "admin1_code", "country_code"], "admin1": ["month"], "country": ["month"]}
 
 
-def _read_bulk(base: str, key: str, level: str, timeout: float, months=None, columns=None):
-    """One bulk file of state-based deaths, as a partner downloads it, saved to a temporary file
-    (the grid file is about 130 MB) and read back with only `months` and `columns`; no slice size
-    limit applies. One retry on a timeout, a dropped connection, 502 or 504. Returns the table and
-    the month the forecast was made in."""
+def _read_bulk(base: str, key: str, kind: str, level: str, timeout: float, months=None, columns=None):
+    """One bulk file of state-based deaths (`kind` forecast or history), as a partner downloads
+    it, saved to a temporary file (a grid history file is about 120 MB) and read back with only
+    `months` and `columns`; no slice size limit applies. One retry on a timeout, a dropped
+    connection, 502 or 504. Returns the table and the file's headers."""
     for attempt in (1, 2):
         try:
-            r = requests.get(f"{base}/bulk/{level}/sb", headers={"X-API-Key": key}, timeout=timeout, stream=True)
+            r = requests.get(f"{base}/bulk/{kind}/{level}/sb", headers={"X-API-Key": key}, timeout=timeout, stream=True)
             if r.status_code in (502, 504) and attempt == 1:
                 r.close()
                 time.sleep(10)
@@ -157,7 +157,7 @@ def _read_bulk(base: str, key: str, level: str, timeout: float, months=None, col
                     out.write(chunk)
                 out.flush()
                 filters = [("month", "in", list(months))] if months else None
-                return pd.read_parquet(out.name, columns=columns, filters=filters), r.headers["X-Forecast-Made-In"]
+                return pd.read_parquet(out.name, columns=columns, filters=filters), r.headers
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
                 requests.exceptions.ChunkedEncodingError):
             if attempt == 2:
@@ -167,16 +167,27 @@ def _read_bulk(base: str, key: str, level: str, timeout: float, months=None, col
 
 
 def check_data(base: str, key: str, expect_draws: Optional[int], timeout: float) -> List[Result]:
-    """The data is right: the country bulk file's months and summaries, and the first forecast
-    month and the last recorded month adding up across the three levels (from the bulk files)."""
+    """The data is right (ADR-046): the country forecast file's months and summaries; the country
+    history file ending the month before the forecast and holding no forecast month; and the first
+    forecast month (forecast files) and the last recorded month (history files) adding up across
+    the three levels."""
     try:
-        country, made_in = _read_bulk(base, key, "country", timeout)
+        country, headers = _read_bulk(base, key, "forecast", "country", timeout)
+        made_in = headers["X-Forecast-Made-In"]
     except Exception as e:
-        return [Result("data", False, f"country bulk file: {e!r}")]
+        return [Result("data", False, f"country forecast file: {e!r}")]
+
+    def history_check() -> str:
+        # Read inside its check: a broken history file fails this check only, not the others.
+        history, history_headers = _read_bulk(base, key, "history", "country", timeout,
+                                              columns=["month", "sb_actual"])
+        return check_history_file(history, made_in, history_headers.get("X-History-Last-Month"))
+
     results = []
     for name, check in (
         ("data: months", lambda: check_months(country, made_in)),
         ("data: summaries", lambda: check_forecast_summaries(country, "sb", made_in, expect_draws)),
+        ("data: history", history_check),
     ):
         try:
             results.append(Result(name, True, check()))
@@ -184,17 +195,17 @@ def check_data(base: str, key: str, expect_draws: Optional[int], timeout: float)
             results.append(Result(name, False, str(e)))
         except Exception as e:   # a malformed table is a failed check, not a crash
             results.append(Result(name, False, f"error: {e!r}"))
-    months = [made_in, _month_before(made_in)]
-    try:
-        tables = {level: _read_bulk(base, key, level, timeout, months,
-                                    _LEVEL_COLUMNS[level] + ["sb_mean", "sb_actual"])[0]
-                  for level in ("grid", "admin1", "country")}
-    except Exception as e:
-        return results + [Result("data: levels", False, f"bulk files: {e!r}")]
-    for month, column in zip(months, ("sb_mean", "sb_actual")):
+    pairs = (("forecast", made_in, "sb_mean"), ("history", _month_before(made_in), "sb_actual"))
+    for kind, month, column in pairs:
         name = f"data: {column} adds up"
         try:
-            by_level = {level: t[t["month"] == month] for level, t in tables.items()}
+            by_level = {level: _read_bulk(base, key, kind, level, timeout, [month],
+                                          _LEVEL_COLUMNS[level] + [column])[0]
+                        for level in ("grid", "admin1", "country")}
+        except Exception as e:
+            results.append(Result(name, False, f"{kind} files: {e!r}"))
+            continue
+        try:
             results.append(Result(name, True, check_levels_add_up(by_level, column)))
         except DataCheckError as e:
             results.append(Result(name, False, str(e)))
