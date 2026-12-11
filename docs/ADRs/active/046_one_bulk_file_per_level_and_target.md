@@ -105,7 +105,12 @@ in `docs/api/CHANGELOG.md`, and a methodology version (`METHODOLOGY_VERSION`, to
 One row per place and forecast month: every place at that level, every month of the forecast (36
 today), nothing else. Below, `s` stands for the file's outcome code: `sb` (state-based violence),
 `ns` (non-state) or `os` (one-sided). So in the state-based file `s_p_gt25` is `sb_p_gt25`, the
-chance of more than 25 deaths in that place and month; `p_gt` reads "probability of greater than". Columns, in this order (today's columns, without `{outcome}_actual`):
+chance of more than 25 deaths in that place and month; `p_gt` reads "probability of greater than".
+
+**The columns below are preliminary.** They are today's columns. Columns may be added, removed or
+changed before or after this layout is built. What this record fixes is the layout (one file per
+level, target and kind) and the rule in §2 for how a column change reaches partners, not the list
+of columns itself. Columns, in this order (today's columns, without `{outcome}_actual`):
 
 | Columns | Grid | Admin 1 | Country |
 |---|---|---|---|
@@ -174,9 +179,10 @@ This replaces ADR-043 §3, under which a missing history made every bulk file un
 - A marker on each file saying how old the forecast is. `/health` reports the forecast's age, and
   the maintainer's alert watches it (ADR-041); whether partners need it on every file is not decided
   here.
-- A route listing every file that exists. Not added: a partner should read what a new target means
-  before using it, so the changelog and the partner guide announce it either way, and the `404`
-  message of §1 names what exists.
+- A route listing every file that exists. Not added (decided by the maintainer on 2026-12-11): a
+  partner should read what a new target means before using it, so the files that exist are listed
+  for partners in a release note, and in the changelog and the partner guide; the `404` message of
+  §1 names what exists.
 
 ---
 
