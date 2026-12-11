@@ -667,8 +667,8 @@ class CrafdApiManager:
                 _refuse_outcome_not_forecast(forecast_ds, outcome)
                 historical_ds = self._history_holding(served, outcome)
                 path, kept = self._bulk_files.get(
-                    forecast_ds, historical_ds, level, outcome,
-                    build=lambda p: write_bulk_file(p, forecast_ds, historical_ds, level, outcome),
+                    forecast_ds, historical_ds, level, outcome, kind="mixed",
+                    build=lambda p: write_bulk_file(p, forecast_ds, historical_ds, level, outcome, kind="mixed"),
                 )
                 return FileResponse(
                     path,

@@ -327,7 +327,7 @@ def test_a_stop_during_the_bulk_files_ends_the_load_without_a_hand_over(tmp_path
     loader, _, _, _ = _loader(tmp_path)
     built = []
 
-    def build_then_stop(path, *args):
+    def build_then_stop(path, *args, **kwargs):
         built.append(path)
         loader.stop()
         path.write_bytes(b"x")
