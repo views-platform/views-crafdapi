@@ -36,10 +36,11 @@ logger = logging.getLogger(__name__)
 # A scratch or one-request file older than this is no running build's or request's.
 STALE_SECONDS = 3600
 
-# The level and outcome codes a file name may contain, mapped to themselves. A name is built from
+# The kind, level and outcome codes a file name may contain, mapped to themselves. A name is built from
 # the value found here, never from the text a request sent, so no request can steer a path.
 _LEVEL_NAMES = {level: level for level in outcome_table.LEVELS}
 _OUTCOME_NAMES = {outcome: outcome for outcome in schema.SERIES}
+_KIND_NAMES = {kind: kind for kind in bulk_file.KINDS}
 
 # Store ids are letters, digits and a few marks; anything else is not used in a file name.
 _SAFE_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -82,13 +83,14 @@ class BulkFiles:
         store id) is the caller's to remove once it has been sent.
         """
         level_name, outcome_name = _LEVEL_NAMES.get(level), _OUTCOME_NAMES.get(outcome)
-        if level_name is None or outcome_name is None or kind not in bulk_file.KINDS:
+        kind_name = _KIND_NAMES.get(kind)
+        if level_name is None or outcome_name is None or kind_name is None:
             raise ValueError(f"unknown kind, level or outcome: {kind!r}, {level!r}, {outcome!r}")
-        ids = _ids_needed(kind, forecast_ds, historical_ds)
+        ids = _ids_needed(kind_name, forecast_ds, historical_ds)
         self._directory.mkdir(parents=True, exist_ok=True)
         if None in ids:
             logger.warning("%s bulk file for %s %s built for one request: no store id",
-                           kind, level_name, outcome_name)
+                           kind_name, level_name, outcome_name)
             handle, scratch = tempfile.mkstemp(dir=self._directory, suffix=".once.parquet")
             os.close(handle)
             try:
@@ -99,7 +101,7 @@ class BulkFiles:
             return Path(scratch), False
 
         history_id = ids[1] if len(ids) > 1 else None
-        path = self._directory / _kept_name(kind, outcome_name, level_name, ids[0], history_id)
+        path = self._directory / _kept_name(kind_name, outcome_name, level_name, ids[0], history_id)
         if path.exists():
             return path, True
         # Written under a temporary name and renamed when complete, so a failed build never
@@ -130,7 +132,8 @@ class BulkFiles:
             for kind in bulk_file.KINDS:
                 ids = _ids_needed(kind, forecast_ds, historical_ds)
                 if None not in ids:
-                    keep_names |= {_kept_name(kind, o, lv, ids[0], ids[1] if len(ids) > 1 else None)
+                    keep_names |= {_kept_name(_KIND_NAMES[kind], o, lv, ids[0],
+                                              ids[1] if len(ids) > 1 else None)
                                    for o in _OUTCOME_NAMES for lv in _LEVEL_NAMES}
         if not self._directory.exists():
             return
