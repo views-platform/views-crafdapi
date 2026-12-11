@@ -82,6 +82,23 @@ def check_months(table: pd.DataFrame, made_in: str) -> str:
     return summary
 
 
+def check_history_file(table: pd.DataFrame, made_in: str, last_month: Optional[str]) -> str:
+    """A history file (ADR-046 §4) holds no forecast month and ends the month before the forecast
+    starts (`made_in`), and its `X-History-Last-Month` header (`last_month`) names that month. A
+    history ending earlier fails on purpose: partners would see months with neither recorded nor
+    forecast deaths."""
+    months = sorted(table["month"].astype(str).unique())
+    if not months:
+        raise DataCheckError("the history file holds no months")
+    if months[-1] >= made_in:
+        raise DataCheckError(f"the history file holds {months[-1]}, a forecast month (the forecast starts {made_in})")
+    if _month_after(months[-1]) != made_in:
+        raise DataCheckError(f"the history file ends in {months[-1]}, not the month before {made_in}")
+    if last_month != months[-1]:
+        raise DataCheckError(f"the history file ends in {months[-1]}, but its header says {last_month!r}")
+    return f"recorded months {months[0]} to {months[-1]}, ending the month before the forecast"
+
+
 def check_forecast_summaries(table: pd.DataFrame, outcome: str, made_in: str,
                              expected_draws: Optional[int] = None) -> str:
     """In forecast months, for rows with usable draws: no summary missing; chances in [0, 1] and
