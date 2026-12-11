@@ -94,7 +94,9 @@ def _too_large_detail(what: str, estimated: int, budget: int, level: str, outcom
     """The body of the 413: what was too large, and what to do instead."""
     return (
         f"This slice {what}, about {_human_bytes(estimated)}, above the {_human_bytes(budget)} "
-        f"limit. Ask for fewer places or months, or download the whole table: /bulk/{level}/{outcome}"
+        f"limit. Ask for fewer places or months, or download the whole file: "
+        f"/bulk/forecast/{level}/{outcome} (forecast months) or /bulk/history/{level}/{outcome} "
+        f"(recorded months)"
     )
 
 
@@ -111,6 +113,44 @@ def _refuse_unknown_level_or_outcome(level: str, outcome: str) -> None:
             status_code=404,
             detail=f"Unknown outcome {outcome!r}. Outcomes: {', '.join(schema.SERIES)}",
         )
+
+
+def _refuse_unknown_kind(kind: str) -> None:
+    """404 for a kind of bulk file that does not exist (ADR-046 §1)."""
+    if kind not in KINDS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown kind of file {kind!r}. Kinds: {', '.join(KINDS)}",
+        )
+
+
+# A run id goes into a header as it is; anything but these characters leaves the header out.
+_SAFE_RUN_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+def _retired_bulk_detail(level: str, outcome: str) -> str:
+    """The body of the 410 for ADR-043's address: where the forecast and the recorded deaths are
+    now (ADR-046 §6). Names the partner's level and outcome when they exist, never other text."""
+    lv = level if level in outcome_table.LEVELS else "{level}"
+    oc = outcome if outcome in schema.SERIES else "{outcome}"
+    return (
+        "This address was retired in version 0.10.0: forecast and recorded deaths are now separate "
+        f"files. The forecast is at /bulk/forecast/{lv}/{oc} and the recorded deaths at "
+        f"/bulk/history/{lv}/{oc}."
+    )
+
+
+def _bulk_headers(kind: str, served, forecast_ds, historical_ds) -> dict:
+    """Where a bulk file came from (ADR-046 §1): the forecast's run and the month it was made in,
+    or the last recorded month a history file holds. A run without a known id has no run header."""
+    if kind == "history":
+        last = outcome_table.recorded_months(forecast_ds, historical_ds)[-1]
+        return {"X-History-Last-Month": month_id_to_date(last)}
+    headers = {"X-Forecast-Made-In": _forecast_made_in(forecast_ds)}
+    run = (served.provenance or {}).get("run_id")
+    if isinstance(run, str) and _SAFE_RUN_ID.fullmatch(run):
+        headers["X-Forecast-Run"] = run
+    return headers
 
 
 def _forecast_made_in(forecast_ds) -> str:
@@ -253,7 +293,7 @@ def _validate_appwrite_env() -> dict[str, str]:
 
 
 from views_crafdapi.forecast.serialize import outcome_table, schema  # noqa: E402
-from views_crafdapi.forecast.serialize.bulk_file import write_bulk_file  # noqa: E402
+from views_crafdapi.forecast.serialize.bulk_file import KINDS, write_bulk_file  # noqa: E402
 from views_crafdapi.managers.bulk_files import BulkFiles  # noqa: E402
 from views_crafdapi.managers.forecast_loader import ForecastLoader, check_minutes, read_server_key  # noqa: E402
 
@@ -612,6 +652,28 @@ class CrafdApiManager:
             )
         return history.copy()
 
+    @staticmethod
+    def _history_for_bulk(served, forecast_ds, outcome: str):
+        """The loaded history for a history file. 503 while it is not loaded or holds no month
+        before the forecast (a delivery problem, to be retried); 404 naming the outcomes it holds
+        when it holds no recorded deaths for `outcome` at all (ADR-046 §1: a combination that does
+        not exist)."""
+        history = served.history
+        unavailable = HTTPException(
+            status_code=503, detail="The recorded deaths are unavailable right now. Try again later.")
+        if history is None:
+            raise unavailable
+        if outcome_table.target_for(history, outcome) is None:
+            held = [o for o in schema.SERIES if outcome_table.target_for(history, o) is not None]
+            raise HTTPException(
+                status_code=404,
+                detail=f"No recorded deaths for outcome {outcome!r}. Outcomes: {', '.join(held)}",
+            )
+        history = history.copy()
+        if not outcome_table.recorded_months(forecast_ds, history):
+            raise unavailable
+        return history
+
     def _register_routes(self):
         """Register all API routes."""
         
@@ -646,41 +708,59 @@ class CrafdApiManager:
         # `_get_latest_dataframe` survives deliberately as a test seam (~30 tests drive the pipeline
         # through it). The routes read what the loader has loaded (`_served`, ADR-044).
 
-        @self.app.get("/bulk/{level}/{outcome}")
+        @self.app.get("/bulk/{kind}/{level}/{outcome}")
         async def get_bulk(
+            kind: str,
             level: str,
             outcome: str,
             _: None = Depends(self._check_partner_key),
         ):
-            """The whole table of one outcome at one level, as one Parquet file (#203).
+            """One whole file of one kind, outcome and level, as Parquet (ADR-046).
 
-            Exactly what a slice with no options returns: every place and every month, the
-            recorded months with the recorded deaths, the forecast months with the summary
-            columns. Built on the first request after a new forecast or history, then served as
-            is, to every key (`BulkFiles`). Without the recorded deaths the file is refused (503),
-            as the slice is.
+            `forecast`: every place, every forecast month, the summary columns; served from the
+            forecast alone, so a missing history does not take it away. `history`: every place,
+            every recorded month before the forecast, the recorded deaths; 503 while the recorded
+            deaths are unavailable. Built at load and then served as is, to every key
+            (`BulkFiles`). The headers say where the file came from.
             """
+            _refuse_unknown_kind(kind)
             _refuse_unknown_level_or_outcome(level, outcome)
             served = self._served()
             try:
                 forecast_ds = served.forecast.copy()
                 _refuse_outcome_not_forecast(forecast_ds, outcome)
-                historical_ds = self._history_holding(served, outcome)
+                historical_ds = None
+                if kind == "history":
+                    historical_ds = self._history_for_bulk(served, forecast_ds, outcome)
                 path, kept = self._bulk_files.get(
-                    forecast_ds, historical_ds, level, outcome, kind="mixed",
-                    build=lambda p: write_bulk_file(p, forecast_ds, historical_ds, level, outcome, kind="mixed"),
+                    forecast_ds, historical_ds, level, outcome, kind=kind,
+                    build=lambda p: write_bulk_file(p, forecast_ds, historical_ds, level, outcome, kind=kind),
                 )
                 return FileResponse(
                     path,
                     media_type="application/vnd.apache.parquet",
-                    filename=f"{outcome}_{level}.parquet",
-                    headers={"X-Forecast-Made-In": _forecast_made_in(forecast_ds)},
+                    filename=f"{kind}_{outcome}_{level}.parquet",
+                    headers=_bulk_headers(kind, served, forecast_ds, historical_ds),
                     background=None if kept else BackgroundTask(path.unlink, missing_ok=True),
                 )
             except HTTPException:
                 raise
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
+
+        @self.app.get("/bulk/{level}/{outcome}")
+        async def retired_bulk(level: str, outcome: str):
+            """ADR-043's mixed file, retired by ADR-046 §6: 410 naming the two new addresses, until
+            the date in the changelog, then removed. No key: it serves no data. A new address with
+            its outcome left out (`/bulk/forecast/grid`) is a 404 saying so, not a retired one."""
+            if level in KINDS:
+                lv = outcome if outcome in outcome_table.LEVELS else "{level}"
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"The address needs an outcome: /bulk/{level}/{lv}/{{outcome}}. "
+                           f"Outcomes: {', '.join(schema.SERIES)}",
+                )
+            raise HTTPException(status_code=410, detail=_retired_bulk_detail(level, outcome))
 
         # `async def`, like every route here: the work runs on the event loop, one request at a
         # time. A plain `def` would run slices side by side in worker threads, on shallow copies

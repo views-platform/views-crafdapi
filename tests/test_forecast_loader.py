@@ -22,11 +22,22 @@ def _dataset(seed, file_id):
     return ds
 
 
+def _history(seed, file_id):
+    """Recorded months before the forecast's, ending with its first month (sparse, never served)."""
+    from tests.forecast.test_outcome_table import _relabel_months
+
+    forecast_first = min(_dataset(1, "x")._time_values)
+    months = [forecast_first - 2, forecast_first - 1, forecast_first]
+    ds = ForecastDataset(_relabel_months(make_fao_df(n_months=3, seed=seed, targets=_TARGETS), months))
+    ds.source_file_id = file_id
+    return ds
+
+
 class _Service:
     """A stand-in for DatasetService: hands out what the store holds now, counting loads."""
 
     def __init__(self, disk=None):
-        self.forecast, self.history = _dataset(1, "fc1"), _dataset(2, "h1")
+        self.forecast, self.history = _dataset(1, "fc1"), _history(2, "h1")
         self.disk = disk   # like the real service, every load is written to the disk cache
         self.loads = []
         self.fail_history = False
@@ -91,11 +102,62 @@ def test_the_first_load_reads_with_the_server_key_and_hands_over_forecast_and_hi
     assert served.provenance == {"created_at": "2026-07-27"}
 
 
-def test_the_nine_bulk_files_are_built_before_the_hand_over(tmp_path):
+def test_the_eighteen_bulk_files_are_built_before_the_hand_over(tmp_path):
+    """ADR-046: a forecast file and a history file per level and outcome."""
     loader, _, _, _ = _loader(tmp_path)
     loader.refresh()
     built = sorted(p.name.split("__")[0] for p in (tmp_path / "bulk").glob("*.parquet"))
-    assert built == sorted(f"{o}_{lv}" for o in ("sb", "ns", "os") for lv in ("grid", "admin1", "country"))
+    assert built == sorted(f"{k}_{o}_{lv}" for k in ("forecast", "history")
+                           for o in ("sb", "ns", "os") for lv in ("grid", "admin1", "country"))
+
+
+def test_without_history_the_forecast_files_are_still_built(tmp_path):
+    """ADR-046 §5: a missing history takes only the history files away."""
+    loader, service, _, _ = _loader(tmp_path)
+    service.history = None
+    loader.refresh()
+    built = sorted(p.name.split("__")[0] for p in (tmp_path / "bulk").glob("*.parquet"))
+    assert built == sorted(f"forecast_{o}_{lv}" for o in ("sb", "ns", "os") for lv in ("grid", "admin1", "country"))
+
+
+def test_a_broken_history_never_keeps_the_forecast_from_being_served(tmp_path):
+    """ADR-046 §5: a history the loader cannot use takes only the history files away."""
+    loader, service, _, _ = _loader(tmp_path)
+    from tests.forecast.test_outcome_table import _relabel_months
+
+    first = min(_dataset(1, "x")._time_values)
+    broken = ForecastDataset(_relabel_months(   # recorded months before the forecast, but
+        make_fao_df(n_months=3, seed=3, targets=("pred_lr_ged_sb", "pred_ln_ged_sb")),   # two
+        [first - 2, first - 1, first]))                                  # targets for one outcome
+    broken.source_file_id = "h-broken"
+    service.history = broken
+    assert loader.refresh()
+    built = sorted(p.name.split("__")[0] for p in (tmp_path / "bulk").glob("*.parquet"))
+    assert built == sorted(f"forecast_{o}_{lv}" for o in ("sb", "ns", "os") for lv in ("grid", "admin1", "country"))
+
+
+@pytest.mark.parametrize("case", ["history without the outcome", "history without earlier months"])
+def test_a_history_file_that_cannot_exist_is_skipped_quietly(tmp_path, caplog, case):
+    """Not an error: there is nothing to build, so nothing is tried and nothing is logged."""
+    import logging
+
+    loader, service, _, _ = _loader(tmp_path)
+    if case == "history without the outcome":
+        from tests.forecast.test_outcome_table import _relabel_months
+        first = min(_dataset(1, "x")._time_values)
+        only_sb = ForecastDataset(_relabel_months(
+            make_fao_df(n_months=2, seed=2, targets=("pred_lr_ged_sb",)), [first - 1, first]))
+        only_sb.source_file_id = "h-sb"
+        service.history = only_sb
+        expected_history = {f"history_sb_{lv}" for lv in ("grid", "admin1", "country")}
+    else:
+        service.history = _dataset(2, "h-same-months")   # the forecast's own months only
+        expected_history = set()
+    with caplog.at_level(logging.ERROR, logger="views_crafdapi.managers.forecast_loader"):
+        assert loader.refresh()
+    assert not [r for r in caplog.records if "not built" in r.getMessage()]
+    built = {p.name.split("__")[0] for p in (tmp_path / "bulk").glob("history_*.parquet")}
+    assert built == expected_history
 
 
 def test_an_unchanged_delivery_is_not_loaded_again(tmp_path):
@@ -122,7 +184,7 @@ def test_a_new_delivery_is_loaded_and_older_bulk_files_removed_one_delivery_late
             service.forecast = _dataset(n, f"fc{new_id}")
             store.get_latest_manifest.return_value = {"fileId": f"fc{new_id}"}
         else:
-            service.history = _dataset(n, f"h{new_id}")
+            service.history = _history(n, f"h{new_id}")
             store.get_latest_file_id.return_value = f"h{new_id}"
         assert loader.refresh()
     served = loader.served()
@@ -130,12 +192,17 @@ def test_a_new_delivery_is_loaded_and_older_bulk_files_removed_one_delivery_late
     def pair(f, h):
         return f"{f}+{h}.parquet"
 
+    def forecast_only(f):
+        return f"{f}.parquet"
+
     if changed == "forecast":
         assert served.forecast.source_file_id == "fc3"
-        assert _deliveries(tmp_path) == {pair("fc3", "h1"), pair("fc2", "h1")}
+        assert _deliveries(tmp_path) == {pair("fc3", "h1"), pair("fc2", "h1"),
+                                         forecast_only("fc3"), forecast_only("fc2")}
     else:
         assert served.history.source_file_id == "h3"
-        assert _deliveries(tmp_path) == {pair("fc1", "h3"), pair("fc1", "h2")}
+        # the forecast did not change: its forecast files are the same files throughout
+        assert _deliveries(tmp_path) == {pair("fc1", "h3"), pair("fc1", "h2"), forecast_only("fc1")}
 
 
 def test_a_failed_load_keeps_what_is_served(tmp_path):

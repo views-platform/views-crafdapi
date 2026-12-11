@@ -22,25 +22,13 @@ def _datasets():
     return forecast, history
 
 
-@pytest.mark.parametrize("level", ["grid", "admin1", "country"])
-def test_the_file_written_in_parts_is_the_whole_table(tmp_path, monkeypatch, level):
-    """Two months per part, so the seven months take four parts and one part mixes recorded and
-    forecast months. Read back, the file is the table built in one go, types included."""
-    monkeypatch.setattr(bulk_file, "MONTHS_PER_PART", 2)
-    forecast, history = _datasets()
-    path = bulk_file.write_bulk_file(tmp_path / "f.parquet", forecast, history, level, "sb", kind="mixed")
-    back = pd.read_parquet(path)
-    whole = outcome_table.build_outcome_table(forecast, history, level, "sb")
-    assert sorted(back["month_id"].unique()) == list(range(595, 602))
-    pd.testing.assert_frame_equal(back, whole.reset_index(drop=True), check_dtype=True)
-
-
-def test_a_forecast_without_months_is_refused_not_written_empty(tmp_path, monkeypatch):
+def test_a_file_without_months_is_refused_not_written_empty(tmp_path, monkeypatch):
     """No months would write no table at all; served, that is an unreadable file."""
     monkeypatch.setattr(bulk_file, "bulk_months", lambda *a: [])
     forecast, history = _datasets()
-    with pytest.raises(ValueError, match="no months"):
-        bulk_file.write_bulk_file(tmp_path / "f.parquet", forecast, history, "admin1", "sb", kind="mixed")
+    for kind in bulk_file.KINDS:
+        with pytest.raises(ValueError, match="no months"):
+            bulk_file.write_bulk_file(tmp_path / "f.parquet", forecast, history, "admin1", "sb", kind=kind)
 
 
 # --- ADR-046: a forecast file and a history file per level and outcome ---------------------------
@@ -49,7 +37,7 @@ _COLUMN_COUNTS = {"grid": 20, "admin1": 17, "country": 15}   # ADR-046 §3, fore
 
 
 @pytest.mark.parametrize("level", ["grid", "admin1", "country"])
-def test_a_forecast_file_is_the_mixed_files_forecast_rows_without_the_recorded_deaths(tmp_path, monkeypatch, level):
+def test_a_forecast_file_is_the_tables_forecast_rows_without_the_recorded_deaths(tmp_path, monkeypatch, level):
     """ADR-046 §3: forecast months only, no `{outcome}_actual`, the values a slice serves."""
     monkeypatch.setattr(bulk_file, "MONTHS_PER_PART", 1)
     forecast, history = _datasets()
@@ -85,7 +73,7 @@ def test_a_forecast_file_never_reads_the_history_beside_it(tmp_path):
 
 
 @pytest.mark.parametrize("level", ["grid", "admin1", "country"])
-def test_a_history_file_is_the_mixed_files_recorded_rows(tmp_path, monkeypatch, level):
+def test_a_history_file_is_the_tables_recorded_rows(tmp_path, monkeypatch, level):
     """ADR-046 §4: recorded months only, the place and month columns, then `{outcome}_actual`.
     Month 600 is the forecast's first and the history's sparse newest month: not in the file."""
     monkeypatch.setattr(bulk_file, "MONTHS_PER_PART", 2)

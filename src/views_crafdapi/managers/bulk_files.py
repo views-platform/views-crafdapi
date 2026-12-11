@@ -5,7 +5,7 @@ takes about 40 seconds (measured 2026-11-21 on the delivered run), so it is buil
 request for it and then served from disk.
 
 A file is named by its kind (ADR-046) and by what it was built from: the store's file id of the
-forecast and, for a history or mixed file, of the history too (`source_file_id`, stamped on a
+forecast and, for a history file, of the history too (`source_file_id`, stamped on a
 dataset where it is loaded: `CrafdDiskCacheManager.read` and the history's direct download). A
 history file depends on the forecast as well: its place names and its last month follow it.
 Every key and the last-good fallback load the same delivery under the same id, so they share one
@@ -50,8 +50,7 @@ def _kept_name(kind: str, outcome: str, level: str, forecast_id: str, history_id
     place it is written, so building and removing files cannot disagree about it. A forecast file
     names the forecast only; "+" is not allowed in an id, so no two pairs collide."""
     delivery = forecast_id if kind == "forecast" else f"{forecast_id}+{history_id}"
-    prefix = "" if kind == "mixed" else f"{kind}_"
-    return f"{prefix}{outcome}_{level}__{delivery}.parquet"
+    return f"{kind}_{outcome}_{level}__{delivery}.parquet"
 
 
 def _ids_needed(kind: str, forecast_ds, historical_ds) -> tuple:
@@ -124,8 +123,8 @@ class BulkFiles:
         left: a file may vanish between listing and removing it (another build renames it).
 
         A pair whose history is None keeps only that forecast's forecast files: with no history
-        loaded, the history and mixed files of any delivery are removed, and rebuilt by the loader
-        when the history loads again."""
+        loaded, the history files of any delivery are removed, and rebuilt by the loader when the
+        history loads again."""
         keep_names = set()
         for forecast_ds, historical_ds in keep:
             for kind in bulk_file.KINDS:

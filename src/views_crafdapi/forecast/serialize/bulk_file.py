@@ -7,8 +7,6 @@ ADR-046 gives each level and outcome two files, built from the same table a slic
   deaths. It needs no history.
 - the **history** file: every place, every recorded month before the forecast, the recorded
   deaths (`{outcome}_actual`).
-- the **mixed** file (ADR-043, retired by ADR-046): both in one table, every recorded month and
-  then every forecast month. Kept until the routes move to the two files above.
 
 The table is built and written a few months at a time. At grid level it has one row per cell
 and month, decades of history included: tens of millions of rows, which do not fit in memory
@@ -29,32 +27,27 @@ from views_crafdapi.forecast.serialize import outcome_table, schema
 # so a year is under a million rows.
 MONTHS_PER_PART = 12
 
-# The kinds of file (ADR-046 §1). "mixed" is ADR-043's, served until the routes move.
-KINDS = ("forecast", "history", "mixed")
+# The kinds of file (ADR-046 §1).
+KINDS = ("forecast", "history")
 
 
 def bulk_months(forecast_ds, historical_ds, kind: str) -> list[int]:
-    """The months in a file of `kind`: the forecast's, the recorded months before the forecast,
-    or both."""
+    """The months in a file of `kind`: the forecast's, or the recorded months before the forecast."""
     if kind not in KINDS:
         raise ValueError(f"unknown kind of bulk file: {kind!r}")
-    forecast = set(outcome_table.forecast_months(forecast_ds)) if kind != "history" else set()
-    recorded = (set(outcome_table.recorded_months(forecast_ds, historical_ds))
-                if kind != "forecast" else set())
-    return sorted(forecast | recorded)
+    if kind == "forecast":
+        return outcome_table.forecast_months(forecast_ds)
+    return outcome_table.recorded_months(forecast_ds, historical_ds)
 
 
 def file_columns(level: str, outcome: str, kind: str) -> list[str]:
     """The columns of a file of `kind`, in order: the place and month, then the forecast's summary
-    columns (forecast), the recorded deaths (history), or all of them (mixed)."""
+    columns (forecast) or the recorded deaths (history)."""
     identity = outcome_table.IDENTITY_COLUMNS[level]
-    values = outcome_table.value_columns(outcome)
     recorded = schema.actual_col(outcome)
-    if kind == "forecast":
-        return identity + [c for c in values if c != recorded]
     if kind == "history":
         return identity + [recorded]
-    return identity + values
+    return identity + [c for c in outcome_table.value_columns(outcome) if c != recorded]
 
 
 def write_bulk_file(
@@ -63,8 +56,8 @@ def write_bulk_file(
     """Write the file of `kind` for `outcome` at `level` to `path` as Parquet. Returns the path.
 
     A forecast file is written from the forecast alone; `historical_ds` may be None. For a history
-    or mixed file the caller checks first that `historical_ds` holds the outcome: a file whose
-    recorded deaths are empty would read as "nothing recorded" (the slice refuses in the same case).
+    file the caller checks first that `historical_ds` holds the outcome: a file whose recorded
+    deaths are empty would read as "nothing recorded" (the slice refuses in the same case).
     """
     path = Path(path)
     # A forecast file never reads the history, so it cannot depend on one.

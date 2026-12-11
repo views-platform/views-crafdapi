@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+
+from views_crafdapi.time import month_id_to_date
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
@@ -125,7 +127,8 @@ class TestTheRouteList:
 
     _EXPECTED = {
         ("GET", path)
-        for path in {"/ping", "/version", "/health", "/bulk/{level}/{outcome}", "/slice/{level}/{outcome}"}
+        for path in {"/ping", "/version", "/health", "/bulk/{kind}/{level}/{outcome}",
+                     "/bulk/{level}/{outcome}", "/slice/{level}/{outcome}"}
     }
 
     def test_exactly_these_routes_are_offered(self, app_client):
@@ -151,7 +154,8 @@ class TestTheRouteList:
             for path, spec in paths.items()
         }
         assert options == {
-            "/ping": [], "/version": [], "/health": [], "/bulk/{level}/{outcome}": [],
+            "/ping": [], "/version": [], "/health": [], "/bulk/{kind}/{level}/{outcome}": [],
+            "/bulk/{level}/{outcome}": [],
             "/slice/{level}/{outcome}": ["columns", "months", "places"],
         }
 
@@ -687,67 +691,150 @@ class TestSliceRoute:
 
 
 class TestBulkRoute:
-    """The partner guide's bulk download: `GET /bulk/{level}/{outcome}`, one Parquet file (#203)."""
+    """The partner guide's bulk download (ADR-046): `GET /bulk/{kind}/{level}/{outcome}`, one
+    Parquet file each, the forecast and the recorded deaths apart."""
 
-    @pytest.mark.parametrize("level", _SLICE_LEVELS)
-    @pytest.mark.parametrize("outcome", ["sb", "ns", "os"])
-    def test_the_file_is_the_slice_with_no_options(self, app_client, level, outcome):
-        """Same columns, rows and values as `GET /slice/{level}/{outcome}`: one table, two ways
-        to get it, so they cannot disagree."""
-        client, _, _ = app_client
-        resp = client.get(f"/bulk/{level}/{outcome}", headers=HEADERS)
+    @staticmethod
+    def _read(client, path):
+        resp = client.get(path, headers=HEADERS)
         assert resp.status_code == 200, resp.text
-        assert resp.headers["content-type"] == "application/vnd.apache.parquet"
-        assert f'filename="{outcome}_{level}.parquet"' in resp.headers["content-disposition"]
-        bulk = pd.read_parquet(io.BytesIO(resp.content))
+        return resp, pd.read_parquet(io.BytesIO(resp.content))
+
+    @staticmethod
+    def _slice(client, level, outcome):
         body = client.get(f"/slice/{level}/{outcome}", headers=HEADERS).json()
-        sliced = pd.DataFrame(body["rows"], columns=body["columns"])
-        assert list(bulk.columns) == body["columns"]
-        assert len(bulk) == len(sliced) > 0
+        return pd.DataFrame(body["rows"], columns=body["columns"])
+
+    @staticmethod
+    def _same(a, b):
         pd.testing.assert_frame_equal(
-            bulk.astype(object).where(bulk.notna(), None).reset_index(drop=True),
-            sliced.astype(object).where(sliced.notna(), None),
+            a.astype(object).where(a.notna(), None).reset_index(drop=True),
+            b.astype(object).where(b.notna(), None).reset_index(drop=True),
             check_dtype=False,
         )
 
-    def test_recorded_and_forecast_rows_are_told_apart_by_which_columns_are_filled(self, app_client):
-        """A recorded month has the recorded deaths and no summaries; a forecast month has the
-        summaries and no recorded deaths. Never both, never neither."""
+    @pytest.mark.parametrize("level", _SLICE_LEVELS)
+    @pytest.mark.parametrize("outcome", ["sb", "ns", "os"])
+    def test_the_forecast_file_is_the_slices_forecast_months(self, app_client, level, outcome):
+        """ADR-046 acceptance 4: the same rows and values as the slice's forecast months, without
+        the recorded-deaths column."""
         client, mgr, _ = app_client
-        bulk = pd.read_parquet(io.BytesIO(client.get("/bulk/grid/sb", headers=HEADERS).content))
-        first_forecast = min(_fixture_dataset(mgr)._time_values)
-        recorded = bulk["month_id"] < first_forecast
-        assert recorded.any() and (~recorded).any()
-        assert bulk.loc[recorded, "sb_actual"].notna().all()
-        assert bulk.loc[recorded, "sb_mean"].isna().all() and bulk.loc[recorded, "n_draws"].isna().all()
-        assert bulk.loc[~recorded, "sb_mean"].notna().all() and bulk.loc[~recorded, "sb_actual"].isna().all()
+        resp, bulk = self._read(client, f"/bulk/forecast/{level}/{outcome}")
+        assert resp.headers["content-type"] == "application/vnd.apache.parquet"
+        assert f'filename="forecast_{outcome}_{level}.parquet"' in resp.headers["content-disposition"]
+        sliced = self._slice(client, level, outcome)
+        first = min(_fixture_dataset(mgr)._time_values)
+        expected = sliced[sliced["month_id"] >= first].drop(columns=[f"{outcome}_actual"])
+        assert list(bulk.columns) == list(expected.columns) and len(bulk) > 0
+        self._same(bulk, expected)
 
-    @pytest.mark.parametrize("path", ["/bulk/gaul2/sb", "/bulk/admin1/xx"])
-    def test_an_unknown_level_or_outcome_is_404(self, app_client, path):
+    @pytest.mark.parametrize("level", _SLICE_LEVELS)
+    @pytest.mark.parametrize("outcome", ["sb", "ns", "os"])
+    def test_the_history_file_is_the_slices_recorded_months(self, app_client, level, outcome):
+        """ADR-046 §4: the place and month, then the recorded deaths, for every recorded month."""
+        client, mgr, _ = app_client
+        resp, bulk = self._read(client, f"/bulk/history/{level}/{outcome}")
+        assert f'filename="history_{outcome}_{level}.parquet"' in resp.headers["content-disposition"]
+        sliced = self._slice(client, level, outcome)
+        first = min(_fixture_dataset(mgr)._time_values)
+        expected = sliced[sliced["month_id"] < first][_IDENTITY[level] + [f"{outcome}_actual"]]
+        assert list(bulk.columns) == _IDENTITY[level] + [f"{outcome}_actual"] and len(bulk) > 0
+        self._same(bulk, expected)
+
+    def test_neither_file_holds_the_other_kind_of_month(self, app_client):
+        """ADR-046 acceptance 2: no recorded month in a forecast file, no forecast month in a
+        history file, and every recorded row has its recorded deaths."""
+        client, mgr, _ = app_client
+        first = min(_fixture_dataset(mgr)._time_values)
+        _, forecast = self._read(client, "/bulk/forecast/grid/sb")
+        _, history = self._read(client, "/bulk/history/grid/sb")
+        assert (forecast["month_id"] >= first).all() and forecast["sb_mean"].notna().all()
+        assert (history["month_id"] < first).all() and history["sb_actual"].notna().all()
+
+    def test_each_file_says_where_it_came_from(self, app_client):
+        """ADR-046 §1: the forecast's run and month, and the history's last recorded month."""
+        client, mgr, _ = app_client
+        _serve(mgr, provenance={"run_id": "chrome_box_forecasting_20261201_044415"})
+        first = min(_fixture_dataset(mgr)._time_values)
+        forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
+        history, _ = self._read(client, "/bulk/history/admin1/sb")
+        assert forecast.headers["X-Forecast-Run"] == "chrome_box_forecasting_20261201_044415"
+        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 1)
+        assert "X-Forecast-Run" not in history.headers and "X-History-Last-Month" not in forecast.headers
+
+    def test_a_forecast_whose_run_is_not_known_has_no_run_header(self, app_client):
+        client, mgr, _ = app_client
+        _serve(mgr, provenance=None)
+        resp, _ = self._read(client, "/bulk/forecast/admin1/sb")
+        assert "X-Forecast-Run" not in resp.headers and "X-Forecast-Made-In" in resp.headers
+
+    @pytest.mark.parametrize("path,named", [
+        ("/bulk/both/admin1/sb", "Kinds: forecast, history"),
+        ("/bulk/forecast/gaul2/sb", "Levels: grid, admin1, country"),
+        ("/bulk/history/admin1/xx", "Outcomes: sb, ns, os"),
+    ])
+    def test_an_unknown_kind_level_or_outcome_is_404_naming_what_exists(self, app_client, path, named):
         client, _, _ = app_client
-        assert client.get(path, headers=HEADERS).status_code == 404
+        resp = client.get(path, headers=HEADERS)
+        assert resp.status_code == 404 and named in resp.json()["detail"]
 
-    def test_an_outcome_the_forecast_does_not_hold_is_404(self, app_client):
+    @pytest.mark.parametrize("kind", ["forecast", "history"])
+    def test_an_outcome_the_forecast_does_not_hold_is_404(self, app_client, kind):
         """`ns` is a known outcome code, but this forecast holds only `sb`."""
         client, mgr, _ = app_client
         only_sb = ForecastDataset(make_fao_df(targets=("pred_lr_ged_sb",)))
         only_sb.source_file_id = "file_002"
         _serve(mgr, forecast=only_sb)
-        resp = client.get("/bulk/admin1/ns", headers=HEADERS)
+        resp = client.get(f"/bulk/{kind}/admin1/ns", headers=HEADERS)
         assert resp.status_code == 404 and "Outcomes: sb" in resp.json()["detail"]
 
-    def test_a_partner_key_the_store_refuses_is_401(self, app_client):
+    @pytest.mark.parametrize("kind", ["forecast", "history"])
+    def test_a_partner_key_the_store_refuses_is_401(self, app_client, kind):
         client, mgr, _ = app_client
         mgr._valid_keys.clear()
         mgr._validate_api_key.side_effect = HTTPException(status_code=401, detail="refused")
-        assert client.get("/bulk/admin1/sb", headers=HEADERS).status_code == 401
+        assert client.get(f"/bulk/{kind}/admin1/sb", headers=HEADERS).status_code == 401
 
-    def test_without_history_the_file_is_refused_not_served_blank(self, app_client):
+    @pytest.mark.parametrize("kind", ["forecast", "history"])
+    def test_without_a_key_no_file_is_served(self, app_client, kind):
+        """A missing key header is refused before the route runs (422, as on every keyed route)."""
+        client, _, _ = app_client
+        resp = client.get(f"/bulk/{kind}/admin1/sb")
+        assert resp.status_code == 422 and "x-api-key" in resp.text.lower()
+
+    @pytest.mark.parametrize("kind", ["mixed", "both", "forecasts"])
+    def test_only_the_two_kinds_exist(self, app_client, kind):
+        """Exactly forecast and history (ADR-046 §1): the 404 lists them and nothing else."""
+        client, _, _ = app_client
+        resp = client.get(f"/bulk/{kind}/admin1/sb", headers=HEADERS)
+        assert resp.status_code == 404
+        assert resp.json()["detail"].endswith("Kinds: forecast, history")
+
+    def test_the_route_builds_a_history_file_itself_when_none_is_kept(self, app_client):
+        """The loader normally builds it first; here the store is empty, so the route builds it."""
+        client, mgr, _ = app_client
+        mgr._bulk_files.clear()
+        _, bulk = self._read(client, "/bulk/history/country/sb")
+        first = min(_fixture_dataset(mgr)._time_values)
+        assert list(bulk.columns) == _IDENTITY["country"] + ["sb_actual"]
+        assert (bulk["month_id"] < first).all() and len(bulk) > 0
+
+    def test_without_history_the_forecast_is_served_and_the_history_refused(self, app_client):
+        """ADR-046 §5 and acceptance 5: a missing history takes only the history files away."""
         client, mgr, _ = app_client
         _serve(mgr, history=None)
-        resp = client.get("/bulk/admin1/sb", headers=HEADERS)
+        assert client.get("/bulk/forecast/admin1/sb", headers=HEADERS).status_code == 200
+        resp = client.get("/bulk/history/admin1/sb", headers=HEADERS)
         assert resp.status_code == 503
         assert "recorded deaths are unavailable" in resp.json()["detail"]
+
+    def test_a_history_with_no_month_before_the_forecast_is_refused_not_served_empty(self, app_client):
+        """Recorded deaths that hold only forecast months have nothing to serve."""
+        client, mgr, _ = app_client
+        _serve(mgr, history=_fixture_dataset(mgr))   # the forecast's own months only
+        resp = client.get("/bulk/history/admin1/sb", headers=HEADERS)
+        assert resp.status_code == 503
 
     def test_the_file_is_built_once_and_rebuilt_for_a_new_forecast(self, app_client, monkeypatch):
         """Built once, then served as is; a new delivery is a new file. A fresh load of the same
@@ -759,20 +846,20 @@ class TestBulkRoute:
         mgr._bulk_files.clear()
         builds = []
         real = api.write_bulk_file
-        monkeypatch.setattr(api, "write_bulk_file", lambda *a, **k: builds.append(a[3:]) or real(*a, **k))
-        first = client.get("/bulk/admin1/sb", headers=HEADERS).content
-        assert client.get("/bulk/admin1/sb", headers=HEADERS).content == first
+        monkeypatch.setattr(api, "write_bulk_file", lambda *a, **k: builds.append(a[3:] + (k["kind"],)) or real(*a, **k))
+        first = client.get("/bulk/forecast/admin1/sb", headers=HEADERS).content
+        assert client.get("/bulk/forecast/admin1/sb", headers=HEADERS).content == first
         reloaded = ForecastDataset(make_fao_df(targets=("pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os")))
         reloaded.source_file_id = "file_002"   # the same delivery, loaded again
         _serve(mgr, forecast=reloaded)
-        assert client.get("/bulk/admin1/sb", headers=HEADERS).content == first
-        assert builds == [("admin1", "sb")]
+        assert client.get("/bulk/forecast/admin1/sb", headers=HEADERS).content == first
+        assert builds == [("admin1", "sb", "forecast")]
 
         new = ForecastDataset(make_fao_df(seed=7, targets=("pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os")))
         new.source_file_id = "file_003"
         _serve(mgr, forecast=new)
-        second = client.get("/bulk/admin1/sb", headers=HEADERS).content
-        assert builds == [("admin1", "sb")] * 2
+        second = client.get("/bulk/forecast/admin1/sb", headers=HEADERS).content
+        assert builds == [("admin1", "sb", "forecast")] * 2
         assert second != first
 
     def test_without_a_store_id_the_file_is_built_for_the_request_and_removed(self, app_client):
@@ -780,9 +867,66 @@ class TestBulkRoute:
         client, mgr, _ = app_client
         mgr._bulk_files.clear()
         del _fixture_dataset(mgr).source_file_id
-        resp = client.get("/bulk/admin1/sb", headers=HEADERS)
+        resp = client.get("/bulk/forecast/admin1/sb", headers=HEADERS)
         assert resp.status_code == 200 and len(pd.read_parquet(io.BytesIO(resp.content))) > 0
         assert list(mgr._bulk_files._directory.glob("*.parquet*")) == []
+
+    @pytest.mark.parametrize("level,outcome", [("admin1", "sb"), ("grid", "os")])
+    def test_the_old_address_is_gone_and_names_the_new_ones(self, app_client, level, outcome):
+        """ADR-046 §6: 410 naming both new addresses for that level and outcome, key or not."""
+        client, _, _ = app_client
+        for headers in (HEADERS, {}):
+            resp = client.get(f"/bulk/{level}/{outcome}", headers=headers)
+            assert resp.status_code == 410
+            assert _named_routes(resp.json()["detail"]) == [
+                f"/bulk/forecast/{level}/{outcome}", f"/bulk/history/{level}/{outcome}"]
+
+    def test_an_older_history_shows_as_a_gap_in_the_headers(self, app_client):
+        """A history that ends early beside the forecast: the headers say so (ADR-046 §1). A newer
+        history cannot overlap: its months are cut at the forecast's first month."""
+        from tests.forecast.test_outcome_table import _relabel_months
+
+        client, mgr, _ = app_client
+        first = min(_fixture_dataset(mgr)._time_values)
+        older = ForecastDataset(_relabel_months(
+            make_fao_df(n_months=2, targets=("pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os")),
+            [first - 3, first - 2]))
+        older.source_file_id = "file_old_history"
+        _serve(mgr, history=older)
+        forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
+        history, _ = self._read(client, "/bulk/history/admin1/sb")
+        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 2)
+
+    def test_a_history_without_the_outcome_is_404_naming_what_it_holds(self, app_client):
+        """A combination that does not exist (ADR-046 §1), not a delivery to wait for."""
+        client, mgr, _ = app_client
+        only_sb = ForecastDataset(make_fao_df(targets=("pred_lr_ged_sb",)))
+        only_sb.source_file_id = "file_history_sb"
+        _serve(mgr, history=only_sb)
+        resp = client.get("/bulk/history/admin1/ns", headers=HEADERS)
+        assert resp.status_code == 404 and "Outcomes: sb" in resp.json()["detail"]
+
+    def test_a_new_address_without_its_outcome_is_404_not_retired(self, app_client):
+        client, _, _ = app_client
+        resp = client.get("/bulk/forecast/grid", headers=HEADERS)
+        assert resp.status_code == 404
+        assert "/bulk/forecast/grid/{outcome}" in resp.json()["detail"]
+
+    @pytest.mark.parametrize("run_id", [
+        "chrome_box_forecasting_2026\u201312", "a run", "run/../x", "<run>", "r" * 129, ""])
+    def test_a_run_id_unfit_for_a_header_leaves_the_header_out(self, app_client, run_id):
+        """A run id is the producer's text; one a header cannot safely carry must not break
+        downloads or reach partners."""
+        client, mgr, _ = app_client
+        _serve(mgr, provenance={"run_id": run_id})
+        resp, _ = self._read(client, "/bulk/forecast/admin1/sb")
+        assert "X-Forecast-Run" not in resp.headers
+
+    def test_the_old_address_never_echoes_unknown_text(self, app_client):
+        client, _, _ = app_client
+        detail = client.get("/bulk/<script>/zz", headers=HEADERS).json()["detail"]
+        assert "<script>" not in detail and "{level}" in detail and "{outcome}" in detail
 
 
 class TestResponseSizeBound:
@@ -803,9 +947,10 @@ class TestResponseSizeBound:
         monkeypatch.setenv("CRAFDAPI_MAX_RESPONSE_BYTES", "1")
         detail = client.get("/slice/grid/sb", headers=HEADERS).json()["detail"]
         assert "fewer places or months" in detail
-        # The route it names is the bulk file of the same level and outcome, and it answers.
-        assert _named_routes(detail) == ["/bulk/grid/sb"]
-        assert client.get("/bulk/grid/sb", headers=HEADERS).status_code == 200
+        # The routes it names are the bulk files of the same level and outcome, and they answer.
+        assert _named_routes(detail) == ["/bulk/forecast/grid/sb", "/bulk/history/grid/sb"]
+        for route in _named_routes(detail):
+            assert client.get(route, headers=HEADERS).status_code == 200
 
     def test_a_narrow_selection_is_still_admitted(self, app_client, monkeypatch):
         """One budget between the two sizes: the whole grid is refused, one cell in one month
@@ -970,7 +1115,7 @@ class TestDegradedFallbackAcrossARestart:
     #156 every data route answered 500 instead, because the route re-read a warm cache slot the
     fallback never fills."""
 
-    ROUTES = ["/slice/grid/sb", "/bulk/admin1/sb"]
+    ROUTES = ["/slice/grid/sb", "/bulk/forecast/admin1/sb"]
 
     @pytest.fixture
     def restarted(self, tmp_path):
@@ -1012,7 +1157,7 @@ class TestARevokedKeyIsRefusedOnItsNextRequest:
     ROUTES = [
         "/slice/grid/sb",
         "/slice/country/sb?places=10",
-        "/bulk/admin1/sb",
+        "/bulk/forecast/admin1/sb",
     ]
 
     @pytest.mark.parametrize("route", ROUTES)
@@ -1038,7 +1183,7 @@ class TestARevokedKeyIsRefusedOnItsNextRequest:
         client, mgr, _ = app_client
         mgr._valid_keys.clear()
         mgr._validate_api_key.side_effect = HTTPException(status_code=401, detail="refused")
-        assert client.get("/bulk/admin1/sb", headers={"X-API-Key": "never-seen"}).status_code == 401
+        assert client.get("/bulk/forecast/admin1/sb", headers={"X-API-Key": "never-seen"}).status_code == 401
 
     def test_health_is_401_when_only_the_metadata_lookup_is_refused(self, app_client):
         """A key that lost its database scope but kept buckets.read passes the bucket probe; its
@@ -1237,7 +1382,7 @@ class TestTheMonthTheForecastWasMadeIn:
 
     def test_a_bulk_file_names_it_in_a_header(self, app_client):
         client, _, _ = app_client
-        resp = client.get("/bulk/admin1/sb", headers=HEADERS)
+        resp = client.get("/bulk/forecast/admin1/sb", headers=HEADERS)
         assert resp.headers["X-Forecast-Made-In"] == "2029-12"
 
 
