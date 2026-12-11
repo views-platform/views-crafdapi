@@ -218,8 +218,9 @@ class ForecastLoader:
                     return
                 try:
                     self._bulk_files.get(
-                        forecast, history, level, outcome,
-                        build=lambda p, lv=level, oc=outcome: write_bulk_file(p, forecast, history, lv, oc),
+                        forecast, history, level, outcome, kind="mixed",
+                        build=lambda p, lv=level, oc=outcome: write_bulk_file(
+                            p, forecast, history, lv, oc, kind="mixed"),
                     )
                 except Exception as e:
                     logger.error("loader: bulk file %s %s not built: %r", level, outcome, e)
