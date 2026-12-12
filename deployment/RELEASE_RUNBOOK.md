@@ -237,6 +237,16 @@ peaking at 16.6 GB (its limit is 24 GB). A later delivery does not interrupt ser
 already loaded is served until the new one is ready. Only the first delivery, with nothing loaded
 before it, means about a quarter of an hour of `503`.
 
+A release that changes the bulk files rebuilds them all at the first start, even from the disk
+cache. Measured on 2026-12-12, installing v0.10.0 (18 files instead of 9) with the same delivery:
+data was served again 8 minutes after the restart. `systemctl show views-crafdapi -p MemoryPeak`
+then read 24 GiB, the whole limit. That figure also counts the system's copies of files read and
+written, which it gives back whenever the program needs memory: afterwards the program's own memory
+(`anon` in `/sys/fs/cgroup/system.slice/views-crafdapi.service/memory.stat`) was 4.5 GB and the file
+copies 20.3 GB, and the service had not been restarted (`NRestarts=0`). So read `anon`, not
+`MemoryPeak`, to judge whether the service is short of memory. (Whether the 16.6 GB above was
+measured the same way is not known.)
+
 ```bash
 sudo systemctl restart views-crafdapi
 ```
