@@ -6,8 +6,11 @@ from views_crafdapi.gate.delivery import Delivery, ForecastView, HistoryView, _R
 
 TARGETS = ("pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os")
 HISTORY_TARGETS = ("lr_ged_sb", "lr_ged_ns", "lr_ged_os")
-RUN = "chrome_box_forecasting_20261221_040000"
-HISTORY_NAME = "historical_dataset_20261221_140000.parquet"
+# A run made on 25 December 2026, after UCDP's update: it starts in December 2026 (564), and its
+# recorded deaths are complete to November (563). Consistent with the 20th rule (#383).
+RUN = "chrome_box_forecasting_20261225_040000"
+HISTORY_NAME = "historical_dataset_20261225_140000.parquet"
+FIRST = 564
 
 
 def rows(months, cells, country=None, admin1=None):
@@ -18,7 +21,7 @@ def rows(months, cells, country=None, admin1=None):
                  admin1_of_row=np.full(n, 1.0) if admin1 is None else np.asarray(admin1, dtype=float))
 
 
-def forecast(months=(600, 601), cells=4, draws=10, targets=TARGETS, run_id=RUN, values=None, **places):
+def forecast(months=(FIRST, FIRST + 1), cells=4, draws=10, targets=TARGETS, run_id=RUN, values=None, **places):
     """`values`: a function (target, rows, draws) -> array, or None for draws of 0 and 200."""
     r = rows(months, cells, **places)
     def make(target):
@@ -30,7 +33,7 @@ def forecast(months=(600, 601), cells=4, draws=10, targets=TARGETS, run_id=RUN, 
     return ForecastView(run_id=run_id, targets=tuple(targets), rows=r, _draws_of=make)
 
 
-def history(months=(598, 599), cells=4, targets=HISTORY_TARGETS, name=HISTORY_NAME, values=None, record=None, **places):
+def history(months=(FIRST - 2, FIRST - 1), cells=4, targets=HISTORY_TARGETS, name=HISTORY_NAME, values=None, record=None, **places):
     r = rows(months, cells, **places)
     def make(target):
         if values is not None:

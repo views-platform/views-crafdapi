@@ -90,3 +90,38 @@ severity = "warning"                  # fractions may come later
 [complete_months_look_complete]
 severity = "warning"
 least_share_of_the_years_median = 0.5 # our judgment; to be measured (#399)
+
+# --- 6. The right months ------------------------------------------------------------------------
+# The 20th rule: UCDP's update arrives about the 20th of a month and completes the month before.
+# Owner: UCDP's schedule, as set out by the maintainer (#383). A run or a history file made from
+# the update day to update_day + margin_days may follow either month (the maintainer has not yet
+# said which month a run made on the 20th or 21st should start with).
+
+[first_month_follows_the_20th_rule]
+severity = "error"
+date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})$'
+update_day = 20
+margin_days = 1
+
+[last_complete_month_follows_the_20th_rule]
+severity = "error"
+date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})\.parquet$'
+update_day = 20
+margin_days = 1
+
+[forecast_starts_after_the_last_complete_month]
+severity = "error"
+date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})\.parquet$'
+update_day = 20
+margin_days = 1
+
+# --- 7. The parts agree -------------------------------------------------------------------------
+
+[places_are_the_same_every_month]
+severity = "error"
+
+[same_cells_in_both]
+severity = "error"
+
+[recorded_months_reach_the_forecast]
+severity = "error"
