@@ -3,7 +3,7 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
-## Unreleased: each delivery is checked before it is served
+## 2026-12-13 (release 0.11.0): each delivery is checked before it is served
 
 - **A delivery is served only after it passes the input gate** (ADR-047): its name and months, that
   every cell and draw is present, that the values are possible, that the forecast starts in the
