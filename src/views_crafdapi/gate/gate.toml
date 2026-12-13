@@ -146,7 +146,7 @@ smallest_world_total = 100     # deaths in a month, below which a ratio means li
 [few_countries_jumped]
 severity = "warning"
 factor = 10.0                  # our judgment
-smallest_count = 5             # deaths in a month
+smallest_count = 50            # deaths in a month, the larger of the two (views-models, #399)
 
 [quiet_places_stayed_quiet]
 severity = "warning"
