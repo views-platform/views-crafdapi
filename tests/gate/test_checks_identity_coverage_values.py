@@ -232,14 +232,17 @@ def test_history_checks_judge_the_history_and_forecast_checks_the_forecast():
                       "recorded_deaths_are_present", "history_months_run_without_a_gap",
                       "every_history_month_has_every_cell", "recorded_deaths_are_possible",
                       "recorded_deaths_are_whole_numbers", "complete_months_look_complete"}
+    history_checks |= {"last_complete_month_follows_the_20th_rule"}
+    both = {"forecast_starts_after_the_last_complete_month", "same_cells_in_both", "recorded_months_reach_the_forecast"}
     for check in c.ALL_CHECKS:
-        assert check.part == ("history" if check.__name__ in history_checks else "forecast"), check.__name__
+        expected = "history" if check.__name__ in history_checks else "both" if check.__name__ in both else "forecast"
+        assert check.part == expected, check.__name__
 
 
 def _small_tables(**changes):
     """The shipped settings, with limits sized to the small test delivery."""
     small = {"the_forecast_has_its_months": {"months": 2}, "every_month_has_every_cell": {"cells": 4},
-             "every_cell_has_its_draws": {"draws": 10}, "history_months_run_without_a_gap": {"first_month": 598},
+             "every_cell_has_its_draws": {"draws": 10}, "history_months_run_without_a_gap": {"first_month": 562},
              "every_history_month_has_every_cell": {"cells": 4}, "no_target_month_is_all_zero": {"fewest_cells": 4}}
     tables = {}
     for check in c.ALL_CHECKS:
@@ -399,13 +402,13 @@ def test_the_year_is_judged_by_its_median_not_its_mean():
 
 
 def test_deaths_in_any_target_count_for_the_cell():
-    view = b.history(months=(598,), values=lambda t, m: np.array([0, 0, 0, 1.0]) if t == "lr_ged_os" else np.zeros(4))
-    assert view.cells_with_deaths(598) == 1
+    view = b.history(months=(563,), values=lambda t, m: np.array([0, 0, 0, 1.0]) if t == "lr_ged_os" else np.zeros(4))
+    assert view.cells_with_deaths(563) == 1
 
 
 def test_an_infinite_draw_is_not_the_largest_draw():
     view = b.forecast(values=lambda t, n, d: np.where(np.arange(n)[:, None] == 0, np.inf, 5.0) * np.ones((n, d)))
-    assert view.month_summary("pred_lr_ged_sb", 600).largest == 5.0
+    assert view.month_summary("pred_lr_ged_sb", 564).largest == 5.0
 
 
 def test_an_error_about_both_parts_refuses_the_forecast_not_only_the_history():

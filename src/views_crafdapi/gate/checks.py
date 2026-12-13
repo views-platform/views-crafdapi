@@ -308,6 +308,158 @@ def complete_months_look_complete(delivery, limits) -> list[str]:
     return problems
 
 
+# --- 6. The right months ----------------------------------------------------------------------
+#
+# The rule (the maintainer, 2026-12-11, #383): UCDP's update arrives about the 20th of month T1 and
+# completes month T0, the month before. So a run made after the update starts in its own month, and
+# one made before it starts in the month before; the last complete month of recorded deaths is the
+# month before the forecast's first. Around the update day itself either answer is accepted.
+
+def _month_id(year: int, month: int) -> int:
+    """VIEWS' month number: January 1980 is 1."""
+    return (year - 1980) * 12 + month
+
+
+def _dated(name: Optional[str], pattern: str) -> Optional[datetime]:
+    match = re.search(pattern, name) if name else None
+    return _date_in(match) if match else None
+
+
+def _first_months_allowed(made: datetime, update_day: int, margin: int) -> set[int]:
+    """The first forecast month(s) a run made on `made` may start with, by the 20th rule."""
+    own = _month_id(made.year, made.month)
+    if made.day < update_day:
+        return {own - 1}
+    if made.day > update_day + margin:
+        return {own}
+    return {own - 1, own}            # on the update day itself, or just after: either
+
+
+def _last_complete_months(made: datetime, update_day: int, margin: int) -> set[int]:
+    """The last complete month(s) of recorded deaths, for data gathered on `made`."""
+    return {m - 1 for m in _first_months_allowed(made, update_day, margin)}
+
+
+@serves(6)
+def first_month_follows_the_20th_rule(delivery, limits) -> list[str]:
+    """F17: the forecast starts in the month its run's date implies by the 20th rule."""
+    months = delivery.forecast.rows.months
+    if months.size == 0:
+        return []        # no months at all: the coverage checks report it
+    made = _dated(delivery.forecast.run_id, limits["date_pattern"])
+    if made is None:
+        return [f"the run's date cannot be read from {delivery.forecast.run_id!r}, so its months cannot be judged"]
+    allowed = _first_months_allowed(made, limits["update_day"], limits["margin_days"])
+    first = int(months.min())
+    if first not in allowed:
+        return [f"the forecast starts in month {first}, but a run made on {made:%Y-%m-%d} must start in "
+                f"{' or '.join(map(str, sorted(allowed)))}"]
+    return []
+
+
+@serves(6, part="history")
+def last_complete_month_follows_the_20th_rule(delivery, limits) -> list[str]:
+    """H12: the recorded deaths reach the last complete month their file's date implies, and hold at
+    most the month after it (the stray events of the update, which are not served as recorded)."""
+    if delivery.history is None:
+        return []
+    months = delivery.history.rows.months
+    if months.size == 0:
+        return []        # no months at all: the coverage checks report it
+    made = _dated(delivery.history.name, limits["date_pattern"])
+    if made is None:
+        return [f"the recorded deaths' date cannot be read from {delivery.history.name!r}"]
+    complete = _last_complete_months(made, limits["update_day"], limits["margin_days"])
+    newest = int(months.max())
+    if newest < min(complete):
+        return [f"the recorded deaths end in month {newest}, before the last complete month "
+                f"{min(complete)} for data gathered on {made:%Y-%m-%d}"]
+    if newest > max(complete) + 1:
+        return [f"the recorded deaths reach month {newest}, beyond the month after the last complete one "
+                f"({max(complete)}) for data gathered on {made:%Y-%m-%d}"]
+    return []
+
+
+@serves(6, part="both")
+def forecast_starts_after_the_last_complete_month(delivery, limits) -> list[str]:
+    """X1: the forecast does not start later than the month after the last complete month of
+    recorded deaths. The check that would have stopped #383: a run that treats a barely reported
+    month as recorded, and so starts a month late.
+
+    Only that direction fails. A forecast starting earlier is harmless here, because the recorded
+    deaths are served only up to the month before the forecast; whether the run's own first month
+    is right is F17's question. A history whose date cannot be read is the history checks'
+    finding (H1, H12), so it does not refuse the forecast here."""
+    if delivery.history is None or delivery.forecast.rows.months.size == 0:
+        return []
+    made = _dated(delivery.history.name, limits["date_pattern"])
+    if made is None:
+        return []
+    complete = max(_last_complete_months(made, limits["update_day"], limits["margin_days"]))
+    first = int(delivery.forecast.rows.months.min())
+    if first - 1 > complete:
+        return [f"the forecast starts in month {first}, but the recorded deaths are complete only to month "
+                f"{complete}: month {complete + 1} is not recorded yet, so the forecast must start there"]
+    return []
+
+
+# --- 7. The parts agree -------------------------------------------------------------------------
+
+@serves(7)
+def places_are_the_same_every_month(delivery, limits) -> list[str]:
+    """Each forecast cell has the same country and region in every month, so regions and countries
+    add up the same way in every month."""
+    rows = delivery.forecast.rows
+    problems = []
+    for name, codes in (("country", rows.country_of_row), ("region", rows.admin1_of_row)):
+        pairs = np.unique(np.stack([rows.cell_of_row, np.nan_to_num(codes, nan=-1e18)]), axis=1)
+        _, places_per_cell = np.unique(pairs[0], return_counts=True)
+        moved = int(np.count_nonzero(places_per_cell > 1))   # cells, not extra pairs
+        if moved:
+            problems.append(f"{moved} forecast cells change {name} between months")
+    return problems
+
+
+@serves(7, part="both")
+def same_cells_in_both(delivery, limits) -> list[str]:
+    """X2: the forecast and the recorded deaths cover the same cells, with the same place codes."""
+    if delivery.history is None or delivery.forecast.rows.months.size == 0 or delivery.history.rows.months.size == 0:
+        return []
+    f, h = delivery.forecast.rows, delivery.history.rows
+    f_rows, h_rows = f.rows_of(int(f.months.min())), h.rows_of(int(h.months.max()))
+    f_cells, h_cells = f.cell_of_row[f_rows], h.cell_of_row[h_rows]
+    problems = []
+    only_f, only_h = np.setdiff1d(f_cells, h_cells), np.setdiff1d(h_cells, f_cells)
+    if only_f.size:
+        problems.append(f"{only_f.size} forecast cells have no recorded deaths, e.g. {only_f[:5].tolist()}")
+    if only_h.size:
+        problems.append(f"{only_h.size} cells with recorded deaths are not forecast, e.g. {only_h[:5].tolist()}")
+    for name, f_codes, h_codes in (("country", f.country_of_row, h.country_of_row),
+                                   ("region", f.admin1_of_row, h.admin1_of_row)):
+        f_map = dict(zip(f_cells.tolist(), f_codes[f_rows].tolist()))
+        h_map = dict(zip(h_cells.tolist(), h_codes[h_rows].tolist()))
+        differ = [c for c in f_map.keys() & h_map.keys()
+                  if not (f_map[c] == h_map[c] or (np.isnan(f_map[c]) and np.isnan(h_map[c])))]
+        if differ:
+            problems.append(f"{len(differ)} cells have a different {name} in the forecast and the recorded "
+                            f"deaths, e.g. {sorted(differ)[:5]}")
+    return problems
+
+
+@serves(7, part="both")
+def recorded_months_reach_the_forecast(delivery, limits) -> list[str]:
+    """X3: the recorded deaths reach at least the month before the forecast starts, so no month has
+    neither recorded nor forecast deaths. (Months from the forecast's first on are not served as
+    recorded.)"""
+    if delivery.history is None or delivery.forecast.rows.months.size == 0 or delivery.history.rows.months.size == 0:
+        return []
+    first, newest = int(delivery.forecast.rows.months.min()), int(delivery.history.rows.months.max())
+    if newest < first - 1:
+        return [f"the recorded deaths end in month {newest}, leaving months {newest + 1} to {first - 1} "
+                f"with neither recorded nor forecast deaths"]
+    return []
+
+
 ALL_CHECKS: list[Callable] = [
     run_is_named_dated_and_expected,
     history_file_is_named_and_dated,
@@ -326,4 +478,10 @@ ALL_CHECKS: list[Callable] = [
     recorded_deaths_are_possible,
     recorded_deaths_are_whole_numbers,
     complete_months_look_complete,
+    first_month_follows_the_20th_rule,
+    last_complete_month_follows_the_20th_rule,
+    forecast_starts_after_the_last_complete_month,
+    places_are_the_same_every_month,
+    same_cells_in_both,
+    recorded_months_reach_the_forecast,
 ]
