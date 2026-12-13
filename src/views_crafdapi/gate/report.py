@@ -1,8 +1,10 @@
 """What the gate found: one finding per problem, and the report that holds them all (ADR-047).
 
-A finding says which check found it, which of ADR-047's eight points the check serves, whether it
-is a warning (the delivery is served, and the warning reported) or an error (the delivery is not
-served), and what was found, in a sentence. The report holds every finding of one run, the checks
+A finding says which check found it, which of ADR-047's eight points the check serves, which part
+of the delivery it is about (the forecast, the history, or both), whether it is a warning (served,
+and the warning reported) or an error (not served), and what was found, in a sentence. The part
+matters because the forecast is served without its history (ADR-046 §5): an error about the
+history alone holds back the history, not the forecast. The report holds every finding of one run, the checks
 that ran, and the checks switched off with the reason, so nothing disappears quietly.
 """
 
@@ -11,12 +13,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 SEVERITIES = ("warning", "error")
+PARTS = ("forecast", "history", "both")
 
 
 @dataclass(frozen=True)
 class Finding:
     check: str
     point: int        # ADR-047's point, 1 to 8
+    part: str         # "forecast", "history" or "both"
     severity: str     # "warning" or "error"
     message: str
 
@@ -38,6 +42,16 @@ class Report:
     @property
     def has_errors(self) -> bool:
         return bool(self.errors)
+
+    @property
+    def forecast_refused(self) -> bool:
+        """An error about the forecast, or about both parts: the delivery is not served."""
+        return any(f.part in ("forecast", "both") for f in self.errors)
+
+    @property
+    def history_refused(self) -> bool:
+        """An error about the history alone: the forecast may be served without its history."""
+        return any(f.part == "history" for f in self.errors)
 
     def to_dict(self) -> dict:
         """The report as plain data, for /health and the log."""

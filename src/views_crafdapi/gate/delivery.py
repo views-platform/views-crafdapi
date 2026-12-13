@@ -67,6 +67,37 @@ class ForecastView:
             self._arrays[target] = self._draws_of(target)
         return np.asarray(self._arrays[target][self.rows.rows_of(month)])
 
+    def month_summary(self, target: str, month: int) -> "MonthSummary":
+        """Measurements of one target in one month, read once and shared by every check that
+        needs them (the draws of a whole month are hundreds of megabytes)."""
+        key = ("summary", target, int(month))
+        if key not in self._arrays:
+            draws = self.draws(target, month)
+            if draws.ndim != 2 or draws.size == 0:
+                self._arrays[key] = MonthSummary(cells=draws.shape[0], draws_per_cell=0, largest=0.0,
+                                                 cells_with_any_deaths=0, cells_not_all_finite=0)
+            else:
+                finite = np.isfinite(draws)
+                self._arrays[key] = MonthSummary(
+                    cells=draws.shape[0],
+                    draws_per_cell=draws.shape[1],
+                    largest=float(np.max(draws, where=finite, initial=0.0)),
+                    cells_with_any_deaths=int(np.count_nonzero(np.any(np.where(finite, draws, 0) > 0, axis=1))),
+                    cells_not_all_finite=int(np.count_nonzero(~np.all(finite, axis=1))),
+                )
+        return self._arrays[key]
+
+
+@dataclass(frozen=True)
+class MonthSummary:
+    """What one target's draws in one month measure; the checks judge it."""
+
+    cells: int
+    draws_per_cell: int
+    largest: float                 # the largest finite draw
+    cells_with_any_deaths: int     # cells with at least one draw above 0
+    cells_not_all_finite: int      # cells with at least one missing or infinite draw
+
 
 @dataclass(frozen=True)
 class HistoryView:
@@ -84,6 +115,18 @@ class HistoryView:
             self._arrays[target] = self._values_of(target)
         return np.asarray(self._arrays[target][self.rows.rows_of(month)])
 
+    def cells_with_deaths(self, month: int) -> int:
+        """How many cells recorded any deaths in `month`, in any of the targets together."""
+        key = ("cells_with_deaths", int(month))
+        if key not in self._arrays:
+            rows = self.rows.rows_of(month)
+            any_deaths = np.zeros(rows.size, dtype=bool)
+            for target in self.targets:
+                values = self.recorded(target, month)
+                any_deaths |= np.where(np.isfinite(values), values, 0) > 0
+            self._arrays[key] = int(np.count_nonzero(any_deaths))
+        return self._arrays[key]
+
 
 @dataclass(frozen=True)
 class Delivery:
@@ -91,10 +134,11 @@ class Delivery:
     history: Optional[HistoryView]   # None when the recorded deaths could not be loaded
 
     @classmethod
-    def from_datasets(cls, forecast_ds, history_ds=None, *, run_id: Optional[str] = None,
-                      history_name: Optional[str] = None,
-                      history_record: Optional[dict] = None) -> "Delivery":
-        """Build the view from the datasets the loader holds."""
+    def from_datasets(cls, forecast_ds, history_ds, *, run_id: Optional[str],
+                      history_name: Optional[str], history_record: Optional[dict] = None) -> "Delivery":
+        """Build the view from the datasets the loader holds. The run's name and the history
+        file's name must be passed, even as None, so a caller cannot forget them by accident:
+        a missing name fails the naming checks."""
         forecast = ForecastView(
             run_id=run_id,
             targets=tuple(forecast_ds.targets),

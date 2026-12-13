@@ -9,4 +9,84 @@
 # Every check must have a table here, and every table must name a check that exists: otherwise the
 # gate stops when it is built. This file is changed by a pull request and a release, like code.
 #
-# The checks arrive in later stories of epic #401; there are none yet.
+
+# --- 1. What it is ------------------------------------------------------------------------------
+
+[run_is_named_dated_and_expected]
+severity = "error"
+# The run name's form. Owner: views-postprocessing (the delivery's naming).
+pattern = '(?P<ensemble>[a-z0-9]+(?:_[a-z0-9]+)*)_forecasting_(?P<date>\d{8})_(?P<time>\d{6})'
+# The ensembles CRAF'd is served from. Owner: views-models (deliveries/un_crafd.py).
+ensembles = ["chrome_box"]
+
+[history_file_is_named_and_dated]
+severity = "error"
+# Owner: views-postprocessing.
+pattern = 'historical_dataset_(?P<date>\d{8})_(?P<time>\d{6})\.parquet'
+
+# --- 3. Form ------------------------------------------------------------------------------------
+
+[targets_are_the_agreed_ones]
+severity = "error"
+# As the loaded forecast names them. Owner: views-models.
+targets = ["pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os"]
+
+[values_are_counts_not_logarithms]
+severity = "error"
+count_marker = "lr_"                  # "lr": counts, not a log transform. Owner: views-models.
+least_plausible_largest_draw = 100    # a log of deaths stays below about 15
+
+[history_columns_are_the_agreed_ones]
+severity = "error"
+# Owner: views-datafactory, through views-postprocessing.
+targets = ["lr_ged_sb", "lr_ged_ns", "lr_ged_os"]
+
+# --- 4. Coverage --------------------------------------------------------------------------------
+
+[the_forecast_has_its_months]
+severity = "error"
+months = 36                           # Owner: views-models.
+
+[every_month_has_every_cell]
+severity = "error"
+cells = 64742                         # the land_gaul cell set. Owner: views-datafactory.
+
+[every_cell_has_its_draws]
+severity = "error"
+draws = 1024                          # Owner: views-models.
+
+[every_cell_has_a_place]
+severity = "error"
+# The Azores cells FAO's map leaves out, given made-up codes. Owner: views-datafactory.
+allowed_negative_region_codes = [-3727, -3728, -3729, -3730]
+
+[recorded_deaths_are_present]
+severity = "warning"                  # the forecast is served without them (ADR-046 §5)
+
+[history_months_run_without_a_gap]
+severity = "error"
+first_month = 121                     # January 1990. Owner: views-datafactory.
+
+[every_history_month_has_every_cell]
+severity = "error"
+cells = 64742                         # Owner: views-datafactory.
+
+# --- 5. Values ----------------------------------------------------------------------------------
+
+[no_target_month_is_all_zero]
+severity = "error"
+fewest_cells = 50                     # our judgment; to be measured on past deliveries (#399)
+
+[few_rows_without_usable_draws]
+severity = "warning"
+largest_share = 0.01                  # our judgment
+
+[recorded_deaths_are_possible]
+severity = "error"
+
+[recorded_deaths_are_whole_numbers]
+severity = "warning"                  # fractions may come later
+
+[complete_months_look_complete]
+severity = "warning"
+least_share_of_the_years_median = 0.5 # our judgment; to be measured (#399)
