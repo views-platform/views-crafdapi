@@ -44,7 +44,13 @@ Two things matter most:
     regions;
   - its months run from January 1990 (121) to November 2026 (563);
   - every month has all 64,742 land cells;
-  - **the file does not record which UCDP release or which views-datafactory build it came from.**
+  - **neither the file nor its store record names the UCDP release or the views-datafactory build
+    it came from.**
+- **The file's store record carries a few facts of its own,** written by views-postprocessing in the
+  record's `description`. Checked 2026-12-13 on the record of the file delivered on 14 August 2026:
+  `lookup_version` (the cell-to-region lookup used, `land_gaul@f74d3b2b`), `region` (`land_gaul`),
+  `expected_cell_count` and `actual_cell_count` (both 64,742), and `unmapped_count` (0). crafdapi
+  keeps the record but does not read these facts yet.
 - **Regions and countries are made in crafdapi** by adding up the cells. Each cell counts for the one
   region and country that cover most of it. So:
   - small countries without a cell of their own have no rows; The Gambia and Luxembourg are absent

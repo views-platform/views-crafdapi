@@ -131,6 +131,12 @@ same day delivered a "new incident" and a "resolved" email to the alerts mailbox
     months answer 503 until the history loads.
   - `forecast_serving_state` with `degraded`: the newest delivery was refused and the last good one
     is served (ADR-033); the log names the reason.
+  - `gate.errors` not empty: the input gate refused the last delivery it judged (ADR-047). Each
+    error names its check, the part it is about, and what it found. An error about the forecast,
+    or both parts: that delivery is not served, and the one before stays (before the first
+    delivery, every data request answers 503). An error about the history alone: the forecast is
+    served without its recorded deaths. What to do: `RELEASE_RUNBOOK.md` section 3, "The gate
+    refused a delivery". `gate.warnings` alone never alarm.
   - No JSON body at all, or `{"detail": ...}`:
     - **401:** the reader key in the monitor's header was refused: expired or revoked. Put the
       current key in the header (section 5).

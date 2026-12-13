@@ -79,6 +79,8 @@ def history_file_is_named_and_dated(delivery, limits) -> list[str]:
     """H1: the recorded deaths' file name has the agreed form, with a date that can be read."""
     if delivery.history is None:
         return []
+    if not delivery.history.name:
+        return ["the recorded deaths' file name is not known, so when they were gathered cannot be judged"]
     match = _named(delivery.history.name, limits["pattern"])
     if match is None or _date_in(match) is None:
         return [f"the recorded deaths' file {delivery.history.name!r} has no name with a readable date"]
@@ -446,11 +448,12 @@ def same_cells_in_both(delivery, limits) -> list[str]:
     return problems
 
 
-@serves(7, part="both")
+@serves(7, part="history")
 def recorded_months_reach_the_forecast(delivery, limits) -> list[str]:
     """X3: the recorded deaths reach at least the month before the forecast starts, so no month has
     neither recorded nor forecast deaths. (Months from the forecast's first on are not served as
-    recorded.)"""
+    recorded.) About the history: a forecast that starts too late is judged by its own date (F17,
+    X1), so a gap here means the recorded deaths lag, and the forecast is served without them."""
     if delivery.history is None or delivery.forecast.rows.months.size == 0 or delivery.history.rows.months.size == 0:
         return []
     first, newest = int(delivery.forecast.rows.months.min()), int(delivery.history.rows.months.max())
