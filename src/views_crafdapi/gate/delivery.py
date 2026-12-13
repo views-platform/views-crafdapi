@@ -75,15 +75,19 @@ class ForecastView:
             draws = self.draws(target, month)
             if draws.ndim != 2 or draws.size == 0:
                 self._arrays[key] = MonthSummary(cells=draws.shape[0], draws_per_cell=0, largest=0.0,
-                                                 cells_with_any_deaths=0, cells_not_all_finite=0)
+                                                 cells_with_any_deaths=0, cells_not_all_finite=0,
+                                                 expected_deaths_by_country={})
             else:
                 finite = np.isfinite(draws)
+                usable = np.where(finite, draws, 0)
                 self._arrays[key] = MonthSummary(
                     cells=draws.shape[0],
                     draws_per_cell=draws.shape[1],
                     largest=float(np.max(draws, where=finite, initial=0.0)),
-                    cells_with_any_deaths=int(np.count_nonzero(np.any(np.where(finite, draws, 0) > 0, axis=1))),
+                    cells_with_any_deaths=int(np.count_nonzero(np.any(usable > 0, axis=1))),
                     cells_not_all_finite=int(np.count_nonzero(~np.all(finite, axis=1))),
+                    expected_deaths_by_country=_totals_by_country(
+                        usable.mean(axis=1), self.rows.country_of_row[self.rows.rows_of(month)]),
                 )
         return self._arrays[key]
 
@@ -97,6 +101,7 @@ class MonthSummary:
     largest: float                 # the largest finite draw
     cells_with_any_deaths: int     # cells with at least one draw above 0
     cells_not_all_finite: int      # cells with at least one missing or infinite draw
+    expected_deaths_by_country: dict   # country code -> the sum of its cells' mean draws
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,15 @@ class HistoryView:
             self._arrays[target] = self._values_of(target)
         return np.asarray(self._arrays[target][self.rows.rows_of(month)])
 
+    def deaths_by_country(self, target: str, month: int) -> dict:
+        """Recorded deaths in `month` for `target`, added up by country code."""
+        key = ("by_country", target, int(month))
+        if key not in self._arrays:
+            values = self.recorded(target, month)
+            self._arrays[key] = _totals_by_country(np.where(np.isfinite(values), values, 0),
+                                                   self.rows.country_of_row[self.rows.rows_of(month)])
+        return self._arrays[key]
+
     def cells_with_deaths(self, month: int) -> int:
         """How many cells recorded any deaths in `month`, in any of the targets together."""
         key = ("cells_with_deaths", int(month))
@@ -132,10 +146,12 @@ class HistoryView:
 class Delivery:
     forecast: ForecastView
     history: Optional[HistoryView]   # None when the recorded deaths could not be loaded
+    previous: Optional[dict] = None  # the measurements of the delivery served before (measurements.py)
 
     @classmethod
     def from_datasets(cls, forecast_ds, history_ds, *, run_id: Optional[str],
-                      history_name: Optional[str], history_record: Optional[dict] = None) -> "Delivery":
+                      history_name: Optional[str], history_record: Optional[dict] = None,
+                      previous: Optional[dict] = None) -> "Delivery":
         """Build the view from the datasets the loader holds. The run's name and the history
         file's name must be passed, even as None, so a caller cannot forget them by accident:
         a missing name fails the naming checks."""
@@ -154,7 +170,7 @@ class Delivery:
                 rows=_rows_of(history_ds),
                 _values_of=lambda target: outcome_table._recorded_values(history_ds, target),
             )
-        return cls(forecast=forecast, history=history)
+        return cls(forecast=forecast, history=history, previous=previous)
 
 
 def _rows_of(dataset) -> _Rows:
@@ -184,3 +200,11 @@ def _as_number(value) -> float:
         return float(value)
     except (TypeError, ValueError):
         return float("nan")
+
+
+def _totals_by_country(values: np.ndarray, countries: np.ndarray) -> dict:
+    """`values` added up per country code; cells without a country are left out."""
+    known = np.isfinite(countries)
+    codes, index = np.unique(countries[known], return_inverse=True)
+    totals = np.bincount(index, weights=values[known], minlength=codes.size)
+    return {int(code): float(total) for code, total in zip(codes, totals)}

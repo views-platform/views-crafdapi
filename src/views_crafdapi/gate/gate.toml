@@ -125,3 +125,43 @@ severity = "error"
 
 [recorded_months_reach_the_forecast]
 severity = "error"
+
+# --- 8. Change from the delivery before ---------------------------------------------------------
+# Warnings, until real deliveries show what is normal (the empirical round, #399). Each compares with
+# the record of the delivery served before; the first delivery has none. quiet_places_stayed_quiet,
+# below, serves point 7 (forecast and history agree) and needs no record.
+
+[run_is_newer_than_the_one_served]
+severity = "warning"           # an older run may be a deliberate rollback
+date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})$'
+
+[months_moved_on_by_one]
+severity = "warning"
+
+[world_total_changed_little]
+severity = "warning"
+largest_ratio = 2.0            # our judgment
+smallest_world_total = 100     # deaths in a month, below which a ratio means little
+
+[few_countries_jumped]
+severity = "warning"
+factor = 10.0                  # our judgment
+smallest_count = 5             # deaths in a month
+
+[quiet_places_stayed_quiet]
+severity = "warning"
+years_quiet = 5
+level = 10                     # expected deaths in the forecast's first year, all targets together
+
+[history_is_not_older_than_the_last]
+severity = "warning"
+date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})\.parquet$'
+
+[history_grew_by_one_month]
+severity = "warning"
+
+[revisions_are_listed]
+severity = "warning"
+smallest_change = 50           # deaths in a country-month
+recent_months = 24             # a revision older than this is listed apart
+

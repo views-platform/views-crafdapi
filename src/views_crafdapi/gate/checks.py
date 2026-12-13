@@ -460,6 +460,171 @@ def recorded_months_reach_the_forecast(delivery, limits) -> list[str]:
     return []
 
 
+# --- 8. Change from the delivery before -----------------------------------------------------------
+#
+# `delivery.previous` is the record of the delivery served before (gate/measurements.py), or None
+# for the first delivery, when there is nothing to compare and these checks find nothing. (Whether
+# forecast and history fit each other is points 6 and 7's question, not a change.)
+
+def _shared_totals(current: dict, previous: dict):
+    """(target, month, current totals, previous totals) for the months both deliveries forecast;
+    totals are {country: deaths}, with the previous record's text keys turned back into numbers."""
+    for target, months in previous.items():
+        for month, totals in months.items():
+            if month in current.get(target, {}):
+                yield target, int(month), current[target][month], {int(k): v for k, v in totals.items()}
+
+
+def _forecast_totals(delivery) -> dict:
+    f = delivery.forecast
+    return {t: {str(int(m)): f.month_summary(t, m).expected_deaths_by_country for m in f.rows.months}
+            for t in f.targets}
+
+
+@serves(8)
+def run_is_newer_than_the_one_served(delivery, limits) -> list[str]:
+    """F3: the run was made after the run served before. An older run may be a stray, or a deliberate
+    rollback to the last good run, so it is reported, not refused (a warning by default)."""
+    before = delivery.previous
+    if not before or not before.get("run_id"):
+        return []
+    made, made_before = (_dated(r, limits["date_pattern"]) for r in (delivery.forecast.run_id, before["run_id"]))
+    if made and made_before and made < made_before:
+        return [f"the run {delivery.forecast.run_id} was made before the run served now, {before['run_id']}"]
+    return []
+
+
+@serves(8)
+def months_moved_on_by_one(delivery, limits) -> list[str]:
+    """F20: the forecast's first month is the previous one, or the month after it."""
+    before = delivery.previous
+    if not before or not before.get("forecast_months") or delivery.forecast.rows.months.size == 0:
+        return []
+    moved = int(delivery.forecast.rows.months.min()) - min(before["forecast_months"])
+    if moved not in (0, 1):
+        return [f"the forecast's first month moved by {moved} months since the delivery before, not 0 or 1"]
+    return []
+
+
+@serves(8)
+def world_total_changed_little(delivery, limits) -> list[str]:
+    """F21: the world's expected deaths in each month both deliveries forecast changed by at most a
+    factor, where there are enough deaths to judge."""
+    before = delivery.previous
+    if not before:
+        return []
+    current = _forecast_totals(delivery)
+    problems = [f"target {t} was in the delivery before but is not in this one"
+                for t in sorted(set(before["forecast_expected_deaths"]) - set(current))]
+    for target, month, now, then in _shared_totals(current, before["forecast_expected_deaths"]):
+        a, b = sum(now.values()), sum(then.values())
+        if max(a, b) >= limits["smallest_world_total"] and max(a, b) > limits["largest_ratio"] * max(min(a, b), 1e-9):
+            problems.append(f"target {target}, month {month}: the world's expected deaths went from {b:,.0f} to {a:,.0f}")
+    return problems
+
+
+@serves(8)
+def few_countries_jumped(delivery, limits) -> list[str]:
+    """F22: countries whose expected deaths in a month both deliveries forecast changed by more than
+    a factor, where there are enough deaths to judge."""
+    before = delivery.previous
+    if not before:
+        return []
+    jumps = []
+    for target, month, now, then in _shared_totals(_forecast_totals(delivery), before["forecast_expected_deaths"]):
+        for country in now.keys() | then.keys():
+            a, b = now.get(country, 0.0), then.get(country, 0.0)
+            if max(a, b) >= limits["smallest_count"] and (max(a, b) + 1) / (min(a, b) + 1) > limits["factor"]:
+                jumps.append((target, month, country, b, a))
+    if not jumps:
+        return []
+    examples = "; ".join(f"{t} {m} country {c}: {b:,.1f} to {a:,.1f}" for t, m, c, b, a in jumps[:5])
+    return [f"{len(jumps)} country-months changed by more than {limits['factor']} times since the delivery "
+            f"before, e.g. {examples}"]
+
+
+@serves(7, part="both")
+def quiet_places_stayed_quiet(delivery, limits) -> list[str]:
+    """F23: the forecast agrees with the recorded deaths about quiet places. Countries with no
+    recorded deaths for years, but noticeable expected deaths in the forecast's first year (as the
+    mixture baselines can give: Canada, December 2026), all types of violence together."""
+    h, f = delivery.history, delivery.forecast
+    if h is None or h.rows.months.size == 0 or f.rows.months.size == 0:
+        return []
+    newest = int(h.rows.months.max())
+    recent = [m for m in h.rows.months if newest - 12 * limits["years_quiet"] < m <= newest]
+    noisy = set()
+    for target in h.targets:
+        for month in recent:
+            noisy |= {c for c, v in h.deaths_by_country(target, month).items() if v > 0}
+    first_year = sorted(int(m) for m in f.rows.months)[:12]
+    expected: dict = {}
+    for target in f.targets:
+        for month in first_year:
+            for country, v in f.month_summary(target, month).expected_deaths_by_country.items():
+                expected[country] = expected.get(country, 0.0) + v
+    loud = sorted((v, c) for c, v in expected.items() if c not in noisy and v >= limits["level"])
+    if not loud:
+        return []
+    examples = ", ".join(f"country {c}: {v:,.0f}" for v, c in reversed(loud[-5:]))
+    return [f"{len(loud)} countries without recorded deaths for {limits['years_quiet']} years are forecast "
+            f"at least {limits['level']} deaths in the first year, all types together, e.g. {examples}"]
+
+
+@serves(8, part="history")
+def history_is_not_older_than_the_last(delivery, limits) -> list[str]:
+    """H2: the recorded deaths were gathered no earlier than those served before."""
+    before, h = delivery.previous, delivery.history
+    if not before or not before.get("history_name") or h is None:
+        return []
+    made, made_before = (_dated(n, limits["date_pattern"]) for n in (h.name, before["history_name"]))
+    if made and made_before and made < made_before:
+        return [f"the recorded deaths {h.name} are older than those served before, {before['history_name']}"]
+    return []
+
+
+@serves(8, part="history")
+def history_grew_by_one_month(delivery, limits) -> list[str]:
+    """H14: the recorded deaths' newest month is the previous one, or the month after it."""
+    before, h = delivery.previous, delivery.history
+    if not before or not before.get("history_months") or h is None or h.rows.months.size == 0:
+        return []
+    moved = int(h.rows.months.max()) - max(before["history_months"])
+    if moved not in (0, 1):
+        return [f"the recorded deaths' newest month moved by {moved} months since the delivery before, not 0 or 1"]
+    return []
+
+
+@serves(8, part="history")
+def revisions_are_listed(delivery, limits) -> list[str]:
+    """H15: country-months whose recorded deaths changed since the delivery before. Revisions are
+    normal (UCDP replaces early figures), so this lists them; an old month revised is flagged apart.
+    The newest month of either delivery holds stray events, so it is left out."""
+    before, h = delivery.previous, delivery.history
+    if not before or not before.get("recorded_deaths") or h is None or h.rows.months.size == 0:
+        return []
+    newest = int(h.rows.months.max())
+    skip = {str(newest), str(max(before.get("history_months") or [newest]))}
+    now = {t: {str(int(m)): h.deaths_by_country(t, m) for m in h.rows.months if str(int(m)) not in skip}
+           for t in h.targets}
+    changed, old = 0, []
+    for target, month, a_totals, b_totals in _shared_totals(now, before["recorded_deaths"]):
+        for country in a_totals.keys() | b_totals.keys():
+            a, b = a_totals.get(country, 0.0), b_totals.get(country, 0.0)
+            if abs(a - b) >= limits["smallest_change"]:
+                changed += 1
+                if newest - month > limits["recent_months"]:
+                    old.append((target, month, country, b, a))
+    problems = []
+    if changed:
+        problems.append(f"{changed} country-months of recorded deaths changed by at least "
+                        f"{limits['smallest_change']} since the delivery before")
+    if old:
+        examples = "; ".join(f"{t} {m} country {c}: {b:,.0f} to {a:,.0f}" for t, m, c, b, a in old[:5])
+        problems.append(f"{len(old)} of them are more than {limits['recent_months']} months old, e.g. {examples}")
+    return problems
+
+
 ALL_CHECKS: list[Callable] = [
     run_is_named_dated_and_expected,
     history_file_is_named_and_dated,
@@ -484,4 +649,12 @@ ALL_CHECKS: list[Callable] = [
     places_are_the_same_every_month,
     same_cells_in_both,
     recorded_months_reach_the_forecast,
+    run_is_newer_than_the_one_served,
+    months_moved_on_by_one,
+    world_total_changed_little,
+    few_countries_jumped,
+    quiet_places_stayed_quiet,
+    history_is_not_older_than_the_last,
+    history_grew_by_one_month,
+    revisions_are_listed,
 ]
