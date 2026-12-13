@@ -7,10 +7,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.conftest import make_fao_df
+from tests.conftest import gate_off, make_fao_df
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.managers.bulk_files import BulkFiles
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
+from views_crafdapi.gate.measurements import MeasurementStore
 from views_crafdapi.managers.forecast_loader import ForecastLoader, read_server_key, SERVER_KEY_ENV
 
 _TARGETS = ("pred_lr_ged_sb", "pred_lr_ged_ns", "pred_lr_ged_os")
@@ -72,7 +73,7 @@ def _store(forecast_id="fc1", history_id="h1"):
     return store
 
 
-def _loader(tmp_path, service=None, store=None, key="server-key"):
+def _loader(tmp_path, service=None, store=None, key="server-key", gate_settings=None):
     disk = CrafdDiskCacheManager(tmp_path / "datasets")
     service = service or _Service(disk)
     store = store or _store()
@@ -82,8 +83,9 @@ def _loader(tmp_path, service=None, store=None, key="server-key"):
         keys_used.append(k)
         return store
 
-    loader = ForecastLoader(service, disk,
-                            BulkFiles(tmp_path / "bulk"), key, make_manager)
+    loader = ForecastLoader(service, disk, BulkFiles(tmp_path / "bulk"), key, make_manager,
+                            gate_settings=gate_settings or gate_off(),
+                            measurements=MeasurementStore(tmp_path / "gate"))
     return loader, service, store, keys_used
 
 

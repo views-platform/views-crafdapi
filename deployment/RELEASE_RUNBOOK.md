@@ -343,6 +343,40 @@ delivered. Deliveries are started from views-models (views-postprocessing only c
 ask there. Nothing in this repository needs to
 change.
 
+### The gate refused a delivery
+
+Every delivery is judged by the input gate before it is served (ADR-047). `/health` shows what it
+found in its `gate` section, and the service log has one line per finding (`gate: <check> ...`).
+
+1. **Read each error.** It names the check (a function in `src/views_crafdapi/gate/checks.py`),
+   the part (`forecast`, `history` or `both`) and what was found, in a sentence.
+2. **Decide whose mistake it is.**
+   - **The delivery is wrong** (a run from the wrong month, missing cells, the wrong ensemble):
+     nothing changes here. Tell views-models, as a GitHub issue. The delivery served before stays
+     until a correct one arrives; the loader picks that up within minutes.
+   - **The setting is wrong** (a limit that a correct delivery breaks, or an upstream fact that
+     changed, such as the number of draws): change the check's table in
+     `src/views_crafdapi/gate/gate.toml`, by a pull request and a release (section 0, then 1). A
+     check may be switched off only with a reason: `disabled = "why"`.
+3. A refused delivery is judged again within the hour, or at once when a new one is delivered.
+
+**Do not restart the service while a delivery is refused, unless you mean to.** The refused
+delivery has already replaced the one served before in the disk cache. After a restart (a release,
+a reboot) nothing good is on disk, the newest delivery is refused again, and every data request
+answers 503 until a correct delivery arrives. To serve the delivery before again, withdraw the
+refused one by its manifest id (in the log line `loader: store listing: newest forecast manifest
+<id>`):
+```bash
+echo 'APPWRITE_CRAFD_QUARANTINED_FILE_IDS=<id>' | sudo tee -a /home/views-crafdapi-deploy/.env.crafdapi
+sudo systemctl restart views-crafdapi
+```
+The service then selects the delivery before, downloads it again (several minutes) and judges it.
+Remove the line once a correct delivery is served. Automatic recovery: issue #407.
+
+The gate keeps a small record of the newest three deliveries it served, in `cache/gate/` beside the
+disk cache, to compare the next delivery with. They can be deleted; the next delivery is then
+judged without a comparison.
+
 ## 4. Set up a new server (once per server, ~1 hour)
 
 You need a fresh Ubuntu server you can `ssh` into with `sudo`. The server's own read key comes in

@@ -233,9 +233,8 @@ def test_history_checks_judge_the_history_and_forecast_checks_the_forecast():
                       "every_history_month_has_every_cell", "recorded_deaths_are_possible",
                       "recorded_deaths_are_whole_numbers", "complete_months_look_complete"}
     history_checks |= {"last_complete_month_follows_the_20th_rule", "history_is_not_older_than_the_last",
-                       "history_grew_by_one_month", "revisions_are_listed"}
-    both = {"forecast_starts_after_the_last_complete_month", "same_cells_in_both", "recorded_months_reach_the_forecast",
-            "quiet_places_stayed_quiet"}
+                       "history_grew_by_one_month", "revisions_are_listed", "recorded_months_reach_the_forecast"}
+    both = {"forecast_starts_after_the_last_complete_month", "same_cells_in_both", "quiet_places_stayed_quiet"}
     for check in c.ALL_CHECKS:
         expected = "history" if check.__name__ in history_checks else "both" if check.__name__ in both else "forecast"
         assert check.part == expected, check.__name__

@@ -97,7 +97,19 @@ def start_loader(mgr, key, store):
     and `store` as the store it reads. Fails the test if nothing could be loaded."""
     from views_crafdapi.managers.forecast_loader import ForecastLoader
 
+    from views_crafdapi.gate.measurements import MeasurementStore
+
     mgr._loader = ForecastLoader(mgr._dataset_service, mgr._disk_cache, mgr._bulk_files,
-                                 key, lambda _key: store)
+                                 key, lambda _key: store, gate_settings=gate_off(),
+                                 measurements=MeasurementStore(mgr._disk_cache_root.parent / "gate"))
     assert mgr._loader.refresh(), "the loader could not load the stand-in forecast"
     return mgr._loader
+
+
+def gate_off():
+    """Gate settings with every check switched off, for tests whose stand-in deliveries are not
+    real ones (a few cells, made-up months). The gate still runs and reports each check as off."""
+    from views_crafdapi.gate import Settings
+    from views_crafdapi.gate.checks import ALL_CHECKS
+    return Settings({check.__name__: {"disabled": "a test's stand-in delivery, not a real one"}
+                     for check in ALL_CHECKS})

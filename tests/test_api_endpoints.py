@@ -250,6 +250,40 @@ class TestHealthEndpoint:
         assert body["forecast_serving_state"]["fallback_available"] is True
 
 
+class TestHealthShowsTheGate:
+    """#398 (ADR-047): /health shows what the gate found in the last delivery it judged. An error
+    degrades it, so the monitor alarms; warnings are shown and do not."""
+
+    @staticmethod
+    def _report(severity):
+        from views_crafdapi.gate import Finding, Report
+        return Report(findings=(Finding("first_month_follows_the_20th_rule", 6, "forecast", severity,
+                                        "the forecast starts in month 564"),),
+                      checks_run=("first_month_follows_the_20th_rule",))
+
+    def _health(self, app_client, severity):
+        client, mgr, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+        mgr._loader._gate_report = self._report(severity)
+        return client.get("/health", headers=HEADERS).json()
+
+    def test_an_error_degrades_health_and_is_named(self, app_client):
+        body = self._health(app_client, "error")
+        assert body["status"] == "degraded"
+        assert body["gate"]["errors"][0]["check"] == "first_month_follows_the_20th_rule"
+
+    def test_a_warning_is_shown_without_degrading(self, app_client):
+        body = self._health(app_client, "warning")
+        assert body["status"] == "healthy"
+        assert body["gate"]["warnings"][0]["message"] == "the forecast starts in month 564"
+
+    def test_before_any_delivery_is_judged_there_is_no_gate_section(self, app_client):
+        client, mgr, _ = app_client
+        mgr._loader._gate_report = None
+        assert "gate" not in client.get("/health", headers=HEADERS).json()
+
+
 class TestHealthAfterAnUnverifiedServe:
 
     def test_a_past_unverified_serve_does_not_page_once_the_store_answers_again(self, app_client):
@@ -1102,7 +1136,11 @@ def _cold_app(cache_dir, pm):
     # At start the loader loads with the server key (ADR-044), before any request.
     from views_crafdapi.managers.forecast_loader import ForecastLoader
 
-    mgr._loader = ForecastLoader(service, mgr._disk_cache, mgr._bulk_files, "server-key", lambda _k: pm)
+    from tests.conftest import gate_off
+    from views_crafdapi.gate.measurements import MeasurementStore
+
+    mgr._loader = ForecastLoader(service, mgr._disk_cache, mgr._bulk_files, "server-key", lambda _k: pm,
+                                 gate_settings=gate_off(), measurements=MeasurementStore(cache_dir.parent / "gate"))
     mgr._loader.refresh()
     client = TestClient(mgr.app)
     client.mgr = mgr
