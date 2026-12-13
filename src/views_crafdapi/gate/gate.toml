@@ -1,0 +1,12 @@
+# The input gate's settings (ADR-047; design on issue #384).
+#
+# One table per check, named after the check's function in gate/checks.py:
+#   severity = "error"     the delivery is not served; the last good one stays
+#   severity = "warning"   the delivery is served, and the warning is reported
+#   disabled = "reason"    the check does not run; the report lists it with the reason
+# Any further keys are the check's own limits. A fact owned upstream names its owner beside it.
+#
+# Every check must have a table here, and every table must name a check that exists: otherwise the
+# gate stops when it is built. This file is changed by a pull request and a release, like code.
+#
+# The checks arrive in later stories of epic #401; there are none yet.
