@@ -30,6 +30,7 @@ A partner-facing API repository keeps these documents. Each has one reader and o
 | Monitoring setup | maintainer | how to re-create the monitors | `deployment/MONITORING.md` (#213); the decisions: ADR-032, ADR-041 |
 | Repository README | anyone opening the repository | what it is, where the documents above are, how to run the tests | `README.md` |
 | ADRs | maintainer, reviewers | why things are as they are | `docs/ADRs/active/` |
+| Data source descriptions | maintainer, whoever designs the data checks | what is known about each source crafdapi takes data from (added by ADR-047) | `docs/data_sources/` |
 | Code rules | people and AI agents changing the code | class contracts, standards, contributor protocols | `docs/CICs/`, `docs/standards/`, `docs/contributor_protocols/` |
 
 Rules:
