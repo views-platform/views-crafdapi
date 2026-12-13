@@ -1,6 +1,6 @@
 # ADR-047: What must be known about incoming data before it is served
 
-**Status:** Draft, 2026-12-13. Not yet read and accepted by the maintainer.
+**Status:** Accepted by the maintainer on 2026-12-13, with the two source descriptions.
 **Date:** 2026-12-13
 **Deciders:** Simon (maintainer)
 **Consulted:**

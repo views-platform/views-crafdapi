@@ -136,7 +136,7 @@ These must comply with the constitutional ADRs above.
   Decided 2026-12-11, not yet built. A forecast file and a history file for each level and outcome (18 today); a new target adds files and never changes existing ones; history will carry the forecast's summary columns once it comes as draws; the forecast stays served when the history is missing. Supersedes ADR-043 §1 and §3.
 
 - **[ADR-047](active/047_what_must_be_known_before_data_is_served.md)** — What must be known about incoming data before it is served  
-  Draft, 2026-12-13. Eight things crafdapi must know about a delivery before serving it (what it is, that it arrived whole, its form, its coverage, possible values, the right months, agreement between its parts, and change from the last delivery); crafdapi checks for itself; every result reported, as a warning or an error; an error keeps the last good delivery. Each source has a description in `docs/data_sources/`. Amends ADR-042.
+  Accepted 2026-12-13. Eight things crafdapi must know about a delivery before serving it (what it is, that it arrived whole, its form, its coverage, possible values, the right months, agreement between its parts, and change from the last delivery); crafdapi checks for itself; every result reported, as a warning or an error; an error keeps the last good delivery. Each source has a description in `docs/data_sources/`. Amends ADR-042.
 
 ---
 
