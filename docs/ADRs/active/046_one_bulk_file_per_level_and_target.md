@@ -1,7 +1,8 @@
 # ADR-046: One bulk file per level and target, with forecast and history kept apart
 
-**Status:** Decided by the maintainer on 2026-12-11 (issue #370). Not yet built. Not yet read and
-accepted by the maintainer as written here: until then this record is a draft.
+**Status:** Decided by the maintainer on 2026-12-11 (issue #370); read by him and approved for merging
+the same day (PR #371). Built and released in v0.10.0, installed on 2026-12-12; the acceptance list
+below was checked on the live service the same day (issue #379).
 **Date:** 2026-12-11
 **Deciders:** Simon (maintainer)
 **Consulted:** ADR-043 (the bulk files), ADR-044 (the service loads the forecast itself), the data

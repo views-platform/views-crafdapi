@@ -27,12 +27,11 @@ recorded deaths. `02` (section 2) maps the whole world for one month.
   estimates with genuine uncertainty: read the chances and the severe case, not only the expected
   number.
 
-## The three notebooks
+## The notebooks
 
-> **`01` and `02` were rewritten for the bulk files and slices (#223)** and are stored without
-> outputs until they are run against the live service after the next release. They were run end to
-> end, all checks passing, against a local copy of the new service on 2026-11-25 (on the cached
-> forecast, with its own expected run and number of draws).
+> **All seven notebooks are stored with the outputs of a run against the live service** on
+> 2026-12-12: version 0.10.0, serving `chrome_box_forecasting_20261201_044415` (1,024 draws), every
+> check passing.
 
 | Notebook | Shows | Needs an API key? |
 |---|---|---|

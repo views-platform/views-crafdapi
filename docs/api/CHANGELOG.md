@@ -3,6 +3,17 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## 2026-12-13 (release 0.11.0): each delivery is checked before it is served
+
+- **A delivery is served only after it passes the input gate** (ADR-047): its name and months, that
+  every cell and draw is present, that the values are possible, that the forecast starts in the
+  right month, and that the forecast and the recorded deaths agree.
+- **A delivery that fails is not served.** The one served before stays. Before any delivery has
+  passed, data requests answer `503`.
+- **Recorded deaths that fail are held back** while the forecast is served, as when they are
+  missing: only the recorded-deaths files answer `503`.
+- Nothing changes in the files, columns or addresses.
+
 ## 2026-12-11 (release 0.10.0): forecast and recorded deaths in separate files
 
 - **Two bulk files per outcome and level instead of one.**

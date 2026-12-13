@@ -296,6 +296,8 @@ from views_crafdapi.forecast.serialize import outcome_table, schema  # noqa: E40
 from views_crafdapi.forecast.serialize.bulk_file import KINDS, write_bulk_file  # noqa: E402
 from views_crafdapi.managers.bulk_files import BulkFiles  # noqa: E402
 from views_crafdapi.managers.forecast_loader import ForecastLoader, check_minutes, read_server_key  # noqa: E402
+from views_crafdapi.gate import Settings  # noqa: E402
+from views_crafdapi.gate.measurements import MeasurementStore  # noqa: E402
 
 class CrafdApiManager:
     """
@@ -325,8 +327,10 @@ class CrafdApiManager:
         self._forecast_freshness_sla_days = freshness.freshness_sla_days()  # S3 (#246, C-50)
         self._init_caches()
 
-        self._disk_cache = CrafdDiskCacheManager(self._model_path.cache / "datasets")
+        self._disk_cache_root = self._model_path.cache / "datasets"
+        self._disk_cache = CrafdDiskCacheManager(self._disk_cache_root)
         self._bulk_files = BulkFiles(self._model_path.cache / "bulk")
+        self._gate_settings = Settings.from_file()   # shipped with the package (ADR-047)
 
         self._prediction_bucket_id = validated_env["APPWRITE_CRAFD_BUCKET_ID"]
 
@@ -431,8 +435,10 @@ class CrafdApiManager:
         if cache_dir is None:
             import tempfile
             cache_dir = Path(tempfile.mkdtemp()) / "datasets"
+        instance._disk_cache_root = cache_dir
         instance._disk_cache = CrafdDiskCacheManager(cache_dir)
         instance._bulk_files = BulkFiles(cache_dir.parent / "bulk")
+        instance._gate_settings = Settings.from_file()
         instance._prediction_bucket_id = config.get("prediction_bucket_id", "test-bucket")
 
         instance._dataset_service = DatasetService(
@@ -607,6 +613,8 @@ class CrafdApiManager:
         return ForecastLoader(
             self._dataset_service, self._disk_cache, self._bulk_files,
             server_key, self._make_server_manager,
+            gate_settings=self._gate_settings,
+            measurements=MeasurementStore(self._disk_cache_root.parent / "gate"),
         )
 
     def _make_server_manager(self, server_key: str) -> PredictionStoreManager:
@@ -992,6 +1000,14 @@ class CrafdApiManager:
                 served_run = (loaded.provenance or {}).get("run_id") if loaded else None
                 if served_run:
                     health["served_run"] = served_run
+                # The input gate (ADR-047): what it found in the last delivery it judged. An error
+                # means that delivery was refused, whole or its history: the monitor must alarm.
+                # Warnings are shown, and do not alarm.
+                gate_report = self._loader.gate_report()
+                if gate_report is not None:
+                    health["gate"] = gate_report.to_dict()
+                    if gate_report.has_errors:
+                        health["status"] = "degraded"
                 return health
             except HTTPException:
                 raise

@@ -237,6 +237,16 @@ peaking at 16.6 GB (its limit is 24 GB). A later delivery does not interrupt ser
 already loaded is served until the new one is ready. Only the first delivery, with nothing loaded
 before it, means about a quarter of an hour of `503`.
 
+A release that changes the bulk files rebuilds them all at the first start, even from the disk
+cache. Measured on 2026-12-12, installing v0.10.0 (18 files instead of 9) with the same delivery:
+data was served again 8 minutes after the restart. `systemctl show views-crafdapi -p MemoryPeak`
+then read 24 GiB, the whole limit. That figure also counts the system's copies of files read and
+written, which it gives back whenever the program needs memory: afterwards the program's own memory
+(`anon` in `/sys/fs/cgroup/system.slice/views-crafdapi.service/memory.stat`) was 4.5 GB and the file
+copies 20.3 GB, and the service had not been restarted (`NRestarts=0`). So read `anon`, not
+`MemoryPeak`, to judge whether the service is short of memory. (Whether the 16.6 GB above was
+measured the same way is not known.)
+
 ```bash
 sudo systemctl restart views-crafdapi
 ```
@@ -332,6 +342,40 @@ crafdapi serves the latest forecast it finds in storage. If it is old, the new o
 delivered. Deliveries are started from views-models (views-postprocessing only carries them here):
 ask there. Nothing in this repository needs to
 change.
+
+### The gate refused a delivery
+
+Every delivery is judged by the input gate before it is served (ADR-047). `/health` shows what it
+found in its `gate` section, and the service log has one line per finding (`gate: <check> ...`).
+
+1. **Read each error.** It names the check (a function in `src/views_crafdapi/gate/checks.py`),
+   the part (`forecast`, `history` or `both`) and what was found, in a sentence.
+2. **Decide whose mistake it is.**
+   - **The delivery is wrong** (a run from the wrong month, missing cells, the wrong ensemble):
+     nothing changes here. Tell views-models, as a GitHub issue. The delivery served before stays
+     until a correct one arrives; the loader picks that up within minutes.
+   - **The setting is wrong** (a limit that a correct delivery breaks, or an upstream fact that
+     changed, such as the number of draws): change the check's table in
+     `src/views_crafdapi/gate/gate.toml`, by a pull request and a release (section 0, then 1). A
+     check may be switched off only with a reason: `disabled = "why"`.
+3. A refused delivery is judged again within the hour, or at once when a new one is delivered.
+
+**Do not restart the service while a delivery is refused, unless you mean to.** The refused
+delivery has already replaced the one served before in the disk cache. After a restart (a release,
+a reboot) nothing good is on disk, the newest delivery is refused again, and every data request
+answers 503 until a correct delivery arrives. To serve the delivery before again, withdraw the
+refused one by its manifest id (in the log line `loader: store listing: newest forecast manifest
+<id>`):
+```bash
+echo 'APPWRITE_CRAFD_QUARANTINED_FILE_IDS=<id>' | sudo tee -a /home/views-crafdapi-deploy/.env.crafdapi
+sudo systemctl restart views-crafdapi
+```
+The service then selects the delivery before, downloads it again (several minutes) and judges it.
+Remove the line once a correct delivery is served. Automatic recovery: issue #407.
+
+The gate keeps a small record of the newest three deliveries it served, in `cache/gate/` beside the
+disk cache, to compare the next delivery with. They can be deleted; the next delivery is then
+judged without a comparison.
 
 ## 4. Set up a new server (once per server, ~1 hour)
 
