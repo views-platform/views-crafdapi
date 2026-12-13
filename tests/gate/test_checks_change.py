@@ -316,3 +316,24 @@ def test_cells_without_a_country_are_left_out_of_the_totals():
 def test_missing_recorded_deaths_do_not_spoil_a_countrys_total():
     view = b.history(values=lambda t, m: np.where(np.arange(m.size) == 0, np.nan, 2.0))
     assert view.deaths_by_country("lr_ged_sb", 562) == {10: 6.0}
+
+
+
+# --- the empirical round (#399) ------------------------------------------------------------------
+
+def test_the_largest_jumps_are_the_examples():
+    check = c.few_countries_jumped
+    before = b.delivery(_countries({10: 100.0, 20: 1.0, 30: 2.0}, cells=3))
+    now = b.delivery(_countries({10: 1.0, 20: 100.0, 30: 1000.0}, cells=3))
+    found = check(_with_previous(now, before), limits(check, smallest_count=5))[0]
+    # 3 targets x 2 months: the five largest changes are all country 30's (2 to 1,000)
+    assert found.startswith("18 country-months") and found.count("country 30: 2.0 to 1,000.0") == 5
+
+
+def test_the_shipped_floor_applies_to_the_larger_value():
+    """A conflict starting or ending counts; a peaceful country swinging below the floor does not."""
+    check = c.few_countries_jumped
+    quiet, loud = b.delivery(_countries({10: 0.5})), b.delivery(_countries({10: 15.0}))   # 2 and 60 a month
+    assert check(_with_previous(loud, quiet), limits(check))            # starts: 2 to 60
+    assert check(_with_previous(quiet, loud), limits(check))            # ends: 60 to 2
+    assert check(_with_previous(b.delivery(_countries({10: 10.0})), quiet), limits(check)) == []   # 2 to 40

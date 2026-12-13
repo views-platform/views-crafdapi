@@ -529,7 +529,9 @@ def world_total_changed_little(delivery, limits) -> list[str]:
 @serves(8)
 def few_countries_jumped(delivery, limits) -> list[str]:
     """F22: countries whose expected deaths in a month both deliveries forecast changed by more than
-    a factor, where there are enough deaths to judge."""
+    a factor, where the larger of the two is enough deaths to judge. So a conflict starting (3 to
+    400) or ending (400 to 3) counts, and a country that drops to nothing or vanishes counts as 0.
+    The examples are the largest changes, in deaths."""
     before = delivery.previous
     if not before:
         return []
@@ -541,6 +543,7 @@ def few_countries_jumped(delivery, limits) -> list[str]:
                 jumps.append((target, month, country, b, a))
     if not jumps:
         return []
+    jumps.sort(key=lambda j: abs(j[4] - j[3]), reverse=True)
     examples = "; ".join(f"{t} {m} country {c}: {b:,.1f} to {a:,.1f}" for t, m, c, b, a in jumps[:5])
     return [f"{len(jumps)} country-months changed by more than {limits['factor']} times since the delivery "
             f"before, e.g. {examples}"]
