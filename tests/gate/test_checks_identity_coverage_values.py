@@ -105,7 +105,7 @@ def test_the_wrong_number_of_draws_fails_in_any_month():
     object.__setattr__(view, "_draws_of", lambda t: full(t))
     view._arrays["pred_lr_ged_sb"] = full("pred_lr_ged_sb")
     from views_crafdapi.gate.delivery import MonthSummary
-    view._arrays[("summary", "pred_lr_ged_sb", 601)] = MonthSummary(4, 9, 200.0, 4, 0)   # month 601 short
+    view._arrays[("summary", "pred_lr_ged_sb", 601)] = MonthSummary(4, 9, 200.0, 4, 0, {})   # month 601 short
     found = check(b.delivery(view), limits(check, draws=10))
     assert found == ["target pred_lr_ged_sb has 9 draws per cell in month 601 (1 months wrong), not 10"]
 
@@ -232,8 +232,10 @@ def test_history_checks_judge_the_history_and_forecast_checks_the_forecast():
                       "recorded_deaths_are_present", "history_months_run_without_a_gap",
                       "every_history_month_has_every_cell", "recorded_deaths_are_possible",
                       "recorded_deaths_are_whole_numbers", "complete_months_look_complete"}
-    history_checks |= {"last_complete_month_follows_the_20th_rule"}
-    both = {"forecast_starts_after_the_last_complete_month", "same_cells_in_both", "recorded_months_reach_the_forecast"}
+    history_checks |= {"last_complete_month_follows_the_20th_rule", "history_is_not_older_than_the_last",
+                       "history_grew_by_one_month", "revisions_are_listed"}
+    both = {"forecast_starts_after_the_last_complete_month", "same_cells_in_both", "recorded_months_reach_the_forecast",
+            "quiet_places_stayed_quiet"}
     for check in c.ALL_CHECKS:
         expected = "history" if check.__name__ in history_checks else "both" if check.__name__ in both else "forecast"
         assert check.part == expected, check.__name__
