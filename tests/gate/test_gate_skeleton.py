@@ -17,8 +17,8 @@ _TARGETS = ("pred_lr_ged_sb", "pred_lr_ged_ns")
 
 
 def _delivery():
-    return Delivery.from_datasets(ForecastDataset(make_fao_df(n_months=3, targets=_TARGETS)),
-                                  run_id="chrome_box_forecasting_20261221_040000")
+    return Delivery.from_datasets(ForecastDataset(make_fao_df(n_months=3, targets=_TARGETS)), None,
+                                  run_id="chrome_box_forecasting_20261221_040000", history_name=None)
 
 
 # Three small checks for the gate to run. They stand in for the real ones of later stories.
@@ -159,7 +159,7 @@ def test_a_check_must_serve_one_of_the_eight_points():
 
 def test_the_view_holds_the_forecast_as_plain_arrays():
     ds = ForecastDataset(make_fao_df(n_cells=4, n_months=3, n_samples=10, targets=_TARGETS))
-    view = Delivery.from_datasets(ds, run_id="r1").forecast
+    view = Delivery.from_datasets(ds, None, run_id="r1", history_name=None).forecast
     assert view.run_id == "r1" and view.targets == _TARGETS
     assert list(view.rows.months) == [600, 601, 602]
     assert view.draws("pred_lr_ged_sb", 601).shape == (4, 10)
@@ -171,7 +171,7 @@ def test_the_view_holds_the_forecast_as_plain_arrays():
 def test_the_view_holds_the_history_and_its_record():
     forecast = ForecastDataset(make_fao_df(targets=_TARGETS))
     history = ForecastDataset(make_fao_df(seed=3, targets=_TARGETS))
-    view = Delivery.from_datasets(forecast, history, history_name="historical_dataset_20261221_140000.parquet",
+    view = Delivery.from_datasets(forecast, history, run_id=None, history_name="historical_dataset_20261221_140000.parquet",
                                   history_record={"region": "land_gaul"}).history
     assert view.name.startswith("historical_dataset_") and view.record == {"region": "land_gaul"}
     assert view.recorded("pred_lr_ged_ns", 600).shape == (4,)
@@ -181,7 +181,7 @@ def test_place_codes_that_are_not_numbers_become_empty_for_the_checks_to_find():
     """A broken geography still gives a view; judging it is the checks' work."""
     df = make_fao_df(targets=_TARGETS)
     df["admin1_gaul0_code"] = ["10", "n/a", "20", "20"] * 2
-    view = Delivery.from_datasets(ForecastDataset(df)).forecast
+    view = Delivery.from_datasets(ForecastDataset(df), None, run_id=None, history_name=None).forecast
     codes = view.rows.country_of_row
     assert np.isnan(codes).sum() == 2 and set(codes[~np.isnan(codes)]) == {10.0, 20.0}
 
@@ -192,7 +192,8 @@ def test_a_month_not_in_the_delivery_has_no_rows():
 
 
 def test_no_history_is_a_view_without_history_not_an_error():
-    assert Delivery.from_datasets(ForecastDataset(make_fao_df(targets=_TARGETS))).history is None
+    assert Delivery.from_datasets(ForecastDataset(make_fao_df(targets=_TARGETS)), None,
+                                  run_id=None, history_name=None).history is None
 
 
 def test_no_gate_module_imports_pandas():
@@ -268,8 +269,8 @@ def test_rows_are_grouped_by_month_whatever_their_order():
 
 def test_each_target_is_read_from_its_own_array():
     ds = ForecastDataset(make_fao_df(n_months=2, targets=_TARGETS))
-    forecast = Delivery.from_datasets(ds, ds).forecast
-    history = Delivery.from_datasets(ds, ds).history
+    forecast = Delivery.from_datasets(ds, ds, run_id=None, history_name=None).forecast
+    history = Delivery.from_datasets(ds, ds, run_id=None, history_name=None).history
     first, second = (forecast.draws(t, 600) for t in _TARGETS)
     assert not np.array_equal(first, second)
     np.testing.assert_array_equal(second, ds._sample_array(_TARGETS[1])[forecast.rows.rows_of(600)])
@@ -279,7 +280,7 @@ def test_each_target_is_read_from_its_own_array():
 def test_the_history_view_is_built_from_the_history_not_the_forecast():
     forecast = ForecastDataset(make_fao_df(n_cells=4, n_months=2, targets=_TARGETS))
     history = ForecastDataset(make_fao_df(n_cells=3, n_months=4, seed=5, targets=("pred_lr_ged_os",)))
-    view = Delivery.from_datasets(forecast, history).history
+    view = Delivery.from_datasets(forecast, history, run_id=None, history_name=None).history
     assert view.targets == ("pred_lr_ged_os",) and list(view.rows.months) == [600, 601, 602, 603]
     assert view.rows.rows_of(603).size == 3
 

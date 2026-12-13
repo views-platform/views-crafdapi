@@ -23,7 +23,8 @@ from views_crafdapi.gate.settings import Settings
 class Gate:
     def __init__(self, settings: Settings, delivery: Delivery,
                  checks: Sequence[Callable] = ALL_CHECKS):
-        unmarked = [c.__name__ for c in checks if not isinstance(getattr(c, "point", None), int)]
+        unmarked = [c.__name__ for c in checks
+                     if not isinstance(getattr(c, "point", None), int) or not hasattr(c, "part")]
         if unmarked:   # our mistake, like a broken setting: stop when the gate is built
             raise TypeError(f"checks without an ADR-047 point (@serves): {', '.join(unmarked)}")
         settings.require_every_check(checks)
@@ -34,7 +35,7 @@ class Gate:
     def run(self) -> Report:
         findings, ran, not_run = [], [], []
         for check in self._checks:
-            name, point = check.__name__, check.point
+            name, point, part = check.__name__, check.point, check.part
             settings = self._settings.of(check)
             if settings.disabled:
                 not_run.append((name, settings.disabled))
@@ -45,7 +46,7 @@ class Gate:
                 if not isinstance(problems, (list, tuple)) or not all(isinstance(p, str) for p in problems):
                     raise TypeError(f"returned {type(problems).__name__}, not a list of sentences")
             except Exception as e:   # a check that breaks must not let the delivery through
-                findings.append(Finding(name, point, "error", f"the check could not run: {e!r}"))
+                findings.append(Finding(name, point, part, "error", f"the check could not run: {e!r}"))
                 continue
-            findings += [Finding(name, point, settings.severity, problem) for problem in problems]
+            findings += [Finding(name, point, part, settings.severity, problem) for problem in problems]
         return Report(findings=tuple(findings), checks_run=tuple(ran), not_run=tuple(not_run))

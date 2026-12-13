@@ -4,27 +4,326 @@ A check takes the delivery and its own limits from the settings file, and return
 problems, each a sentence; an empty list means all is well. It never raises for bad data: bad data
 is expected, and is what the check is for. Each check is marked with the ADR-047 point it serves:
 
-    @serves(6)
+    @serves(6, part="both")
     def forecast_starts_after_the_last_complete_month(delivery, limits) -> list[str]: ...
 
 Adding a check: write the function here, add it to ALL_CHECKS, and give it a table in gate.toml.
-The checks themselves arrive in later stories (epic #401); this module starts with none.
+The names F1, H7 and so on are the draft list's, on issue #384.
 """
 
 from __future__ import annotations
 
-from typing import Callable
+import re
+from datetime import datetime
+from typing import Callable, Optional
+
+import numpy as np
+
+from views_crafdapi.gate.report import PARTS
 
 
-def serves(point: int) -> Callable:
-    """Mark a check with the ADR-047 point (1 to 8) it serves; the report shows it."""
+def serves(point: int, part: str = "forecast") -> Callable:
+    """Mark a check with the ADR-047 point (1 to 8) it serves, and the part of the delivery it
+    judges: "forecast", "history" or "both". The report shows both."""
     if not 1 <= point <= 8:
         raise ValueError(f"ADR-047 has points 1 to 8, not {point}")
+    if part not in PARTS:
+        raise ValueError(f"a check judges one of {PARTS}, not {part!r}")
 
     def mark(check: Callable) -> Callable:
-        check.point = point
+        check.point, check.part = point, part
         return check
     return mark
 
 
-ALL_CHECKS: list[Callable] = []
+# --- helpers: read a name; never judge ---------------------------------------------------------
+
+def _named(name: Optional[str], pattern: str) -> Optional[re.Match]:
+    return re.fullmatch(pattern, name) if name else None
+
+
+def _date_in(match: re.Match) -> Optional[datetime]:
+    """The date and time a name carries (groups `date`, YYYYMMDD, and `time`, HHMMSS), or None."""
+    try:
+        return datetime.strptime(match["date"] + match["time"], "%Y%m%d%H%M%S")
+    except (IndexError, TypeError, ValueError):   # a group missing, or optional and unmatched
+        return None
+
+
+def _months_missing(months: np.ndarray) -> list[int]:
+    if months.size == 0:
+        return []
+    return sorted(set(range(int(months.min()), int(months.max()) + 1)) - {int(m) for m in months})
+
+
+# --- 1. What it is ------------------------------------------------------------------------------
+
+@serves(1)
+def run_is_named_dated_and_expected(delivery, limits) -> list[str]:
+    """F1 and F2: the run's name has the agreed form, the date and time in it can be read, and the
+    ensemble it names is one we serve. One check, so the name's form is written once."""
+    run_id = delivery.forecast.run_id
+    match = _named(run_id, limits["pattern"])
+    if match is None:
+        return [f"the run's name {run_id!r} does not have the agreed form"]
+    problems = []
+    if _date_in(match) is None:
+        problems.append(f"the run's name {run_id!r} carries no date and time that can be read")
+    if match["ensemble"] not in limits["ensembles"]:
+        problems.append(f"the run comes from ensemble {match['ensemble']!r}, not one of {limits['ensembles']}")
+    return problems
+
+
+@serves(1, part="history")
+def history_file_is_named_and_dated(delivery, limits) -> list[str]:
+    """H1: the recorded deaths' file name has the agreed form, with a date that can be read."""
+    if delivery.history is None:
+        return []
+    match = _named(delivery.history.name, limits["pattern"])
+    if match is None or _date_in(match) is None:
+        return [f"the recorded deaths' file {delivery.history.name!r} has no name with a readable date"]
+    return []
+
+
+# --- 3. Form ------------------------------------------------------------------------------------
+
+@serves(3)
+def targets_are_the_agreed_ones(delivery, limits) -> list[str]:
+    """F7: exactly the agreed targets, and no others."""
+    have, want = set(delivery.forecast.targets), set(limits["targets"])
+    problems = [f"the forecast lacks target {t}" for t in sorted(want - have)]
+    return problems + [f"the forecast has an unexpected target {t}" for t in sorted(have - want)]
+
+
+@serves(3)
+def values_are_counts_not_logarithms(delivery, limits) -> list[str]:
+    """F8: each target's name says it holds counts, and its largest draws are of a size only counts
+    reach (a logarithm of deaths stays below about 15)."""
+    problems = []
+    for target in delivery.forecast.targets:
+        if limits["count_marker"] not in target:
+            problems.append(f"target {target} is not named as a count ({limits['count_marker']!r})")
+            continue
+        largest = max((delivery.forecast.month_summary(target, m).largest
+                       for m in delivery.forecast.rows.months), default=0.0)
+        if largest < limits["least_plausible_largest_draw"]:
+            problems.append(f"target {target}'s largest draw is {largest:g}, too small for counts of deaths "
+                            f"(at least {limits['least_plausible_largest_draw']} expected)")
+    return problems
+
+
+@serves(3, part="history")
+def history_columns_are_the_agreed_ones(delivery, limits) -> list[str]:
+    """H5: the recorded deaths have exactly the agreed targets."""
+    if delivery.history is None:
+        return []
+    have, want = set(delivery.history.targets), set(limits["targets"])
+    problems = [f"the recorded deaths lack {t}" for t in sorted(want - have)]
+    return problems + [f"the recorded deaths have an unexpected {t}" for t in sorted(have - want)]
+
+
+# --- 4. Coverage --------------------------------------------------------------------------------
+
+@serves(4)
+def the_forecast_has_its_months(delivery, limits) -> list[str]:
+    """F9: the agreed number of forecast months, one after the other."""
+    months = delivery.forecast.rows.months
+    problems = []
+    if months.size != limits["months"]:
+        problems.append(f"the forecast has {months.size} months, not {limits['months']}")
+    missing = _months_missing(months)
+    if missing:
+        problems.append(f"the forecast skips months {missing[:6]}")
+    return problems
+
+
+@serves(4)
+def every_month_has_every_cell(delivery, limits) -> list[str]:
+    """F10: each forecast month has the expected number of distinct cells, counted against the
+    settings, not against the run's own manifest."""
+    rows = delivery.forecast.rows
+    problems = []
+    for month in rows.months:
+        cells = np.unique(rows.cell_of_row[rows.rows_of(month)])
+        if cells.size != limits["cells"] or rows.rows_of(month).size != limits["cells"]:
+            problems.append(f"forecast month {month} has {cells.size} distinct cells in "
+                            f"{rows.rows_of(month).size} rows, not {limits['cells']}")
+    return problems
+
+
+@serves(4)
+def every_cell_has_its_draws(delivery, limits) -> list[str]:
+    """F11: each target, in each month, has the agreed number of draws per cell."""
+    problems = []
+    for target in delivery.forecast.targets:
+        wrong = {int(m): delivery.forecast.month_summary(target, m).draws_per_cell
+                 for m in delivery.forecast.rows.months
+                 if delivery.forecast.month_summary(target, m).draws_per_cell != limits["draws"]}
+        if wrong:
+            month, found = next(iter(wrong.items()))
+            problems.append(f"target {target} has {found} draws per cell in month {month} "
+                            f"({len(wrong)} months wrong), not {limits['draws']}")
+    return problems
+
+
+@serves(4)
+def every_cell_has_a_place(delivery, limits) -> list[str]:
+    """F12: each cell has a country and a region code; codes below zero only where allowed."""
+    rows = delivery.forecast.rows
+    problems = []
+    no_country = int(np.isnan(rows.country_of_row).sum())
+    no_region = int(np.isnan(rows.admin1_of_row).sum())
+    if no_country:
+        problems.append(f"{no_country} forecast rows have no country code")
+    if no_region:
+        problems.append(f"{no_region} forecast rows have no region code")
+    negative = set(rows.admin1_of_row[rows.admin1_of_row < 0].tolist())   # compared as they are
+    unexpected = sorted(negative - {float(code) for code in limits["allowed_negative_region_codes"]})
+    if unexpected:
+        problems.append(f"region codes below zero that are not known exceptions: {unexpected[:6]}")
+    return problems
+
+
+@serves(4, part="history")
+def recorded_deaths_are_present(delivery, limits) -> list[str]:
+    """The recorded deaths came with the delivery. Without them the forecast is still served
+    (ADR-046 §5), so this is a warning by default."""
+    return [] if delivery.history is not None else ["no recorded deaths came with this delivery"]
+
+
+@serves(4, part="history")
+def history_months_run_without_a_gap(delivery, limits) -> list[str]:
+    """H7: the history starts in the agreed first month and has no gap. Whether it reaches the
+    right last month is judged by the month checks (story #396), against the run's date."""
+    if delivery.history is None:
+        return []
+    months = delivery.history.rows.months
+    problems = []
+    if months.size == 0 or int(months.min()) != limits["first_month"]:
+        first = int(months.min()) if months.size else None
+        problems.append(f"the recorded deaths start in month {first}, not {limits['first_month']}")
+    missing = _months_missing(months)
+    if missing:
+        problems.append(f"the recorded deaths skip months {missing[:6]}")
+    return problems
+
+
+@serves(4, part="history")
+def every_history_month_has_every_cell(delivery, limits) -> list[str]:
+    """H8: each recorded month has the expected number of distinct cells."""
+    if delivery.history is None:
+        return []
+    rows = delivery.history.rows
+    wrong = [int(m) for m in rows.months
+             if rows.rows_of(m).size != limits["cells"]
+             or np.unique(rows.cell_of_row[rows.rows_of(m)]).size != limits["cells"]]
+    if wrong:
+        return [f"{len(wrong)} recorded months do not have {limits['cells']} distinct cells, "
+                f"for example {wrong[:6]}"]
+    return []
+
+
+# --- 5. Values ----------------------------------------------------------------------------------
+
+@serves(5)
+def no_target_month_is_all_zero(delivery, limits) -> list[str]:
+    """F14: each target, in each month, has enough cells with deaths in some draws. A forecast of
+    zero everywhere can still score well, so emptiness is suspicious, not reassuring."""
+    problems = []
+    for target in delivery.forecast.targets:
+        for month in delivery.forecast.rows.months:
+            found = delivery.forecast.month_summary(target, month).cells_with_any_deaths
+            if found < limits["fewest_cells"]:
+                problems.append(f"target {target}, month {month}: only {found} cells have any deaths "
+                                f"in any draw (at least {limits['fewest_cells']} expected)")
+    return problems
+
+
+@serves(5)
+def few_rows_without_usable_draws(delivery, limits) -> list[str]:
+    """F15: cells with missing or infinite draws are rare, and no month is made only of them."""
+    problems = []
+    for target in delivery.forecast.targets:
+        for month in delivery.forecast.rows.months:
+            summary = delivery.forecast.month_summary(target, month)
+            if summary.cells and summary.cells_not_all_finite == summary.cells:
+                problems.append(f"target {target}, month {month}: no cell has usable draws")
+            elif summary.cells and summary.cells_not_all_finite / summary.cells > limits["largest_share"]:
+                problems.append(f"target {target}, month {month}: {summary.cells_not_all_finite} cells "
+                                f"have missing or infinite draws")
+    return problems
+
+
+@serves(5, part="history")
+def recorded_deaths_are_possible(delivery, limits) -> list[str]:
+    """H9: no recorded value is negative or missing."""
+    if delivery.history is None:
+        return []
+    problems = []
+    for target in delivery.history.targets:
+        negative = missing = 0
+        for month in delivery.history.rows.months:
+            values = delivery.history.recorded(target, month)
+            negative += int(np.count_nonzero(values < 0))
+            missing += int(np.count_nonzero(~np.isfinite(values)))
+        if negative:
+            problems.append(f"{target}: {negative} recorded values are negative")
+        if missing:
+            problems.append(f"{target}: {missing} recorded values are missing")
+    return problems
+
+
+@serves(5, part="history")
+def recorded_deaths_are_whole_numbers(delivery, limits) -> list[str]:
+    """H10: recorded deaths are whole numbers (fractions may come later; a warning by default)."""
+    if delivery.history is None:
+        return []
+    problems = []
+    for target in delivery.history.targets:
+        fractions = sum(int(np.count_nonzero(np.isfinite(v) & (v != np.round(v))))
+                        for v in (delivery.history.recorded(target, m) for m in delivery.history.rows.months))
+        if fractions:
+            problems.append(f"{target}: {fractions} recorded values are not whole numbers")
+    return problems
+
+
+@serves(5, part="history")
+def complete_months_look_complete(delivery, limits) -> list[str]:
+    """H11: each recorded month before the newest has a normal number of cells with deaths, against
+    the median of the year before it, all types together. Far fewer means an incomplete month, not
+    a peaceful one. The newest month is judged by the month checks, not here."""
+    if delivery.history is None:
+        return []
+    months = [int(m) for m in delivery.history.rows.months][:-1]
+    counts = {m: delivery.history.cells_with_deaths(m) for m in months}
+    problems = []
+    for month in months:
+        before = [counts[m] for m in range(month - 12, month) if m in counts]   # the 12 calendar months
+        if len(before) < 12:
+            continue
+        usual = float(np.median(before))
+        if usual > 0 and counts[month] < limits["least_share_of_the_years_median"] * usual:
+            problems.append(f"recorded month {month} has {counts[month]} cells with deaths, against a "
+                            f"median of {usual:g} in the year before")
+    return problems
+
+
+ALL_CHECKS: list[Callable] = [
+    run_is_named_dated_and_expected,
+    history_file_is_named_and_dated,
+    targets_are_the_agreed_ones,
+    values_are_counts_not_logarithms,
+    history_columns_are_the_agreed_ones,
+    the_forecast_has_its_months,
+    every_month_has_every_cell,
+    every_cell_has_its_draws,
+    every_cell_has_a_place,
+    recorded_deaths_are_present,
+    history_months_run_without_a_gap,
+    every_history_month_has_every_cell,
+    no_target_month_is_all_zero,
+    few_rows_without_usable_draws,
+    recorded_deaths_are_possible,
+    recorded_deaths_are_whole_numbers,
+    complete_months_look_complete,
+]
