@@ -25,7 +25,8 @@ work, not no-ops, and skipping them changes the output. The producer's artifact 
 (439 months x 64,742 cells, month-ascending, cell-ascending within each month, the identical
 cell vector every month), but this module does not assume it: :func:`stream_to_value` **verifies
 the precondition as it reads** and raises :class:`NotStreamable` the moment it fails. The caller
-catches that and falls back to the in-memory path, whose behaviour is unchanged.
+then refuses the file: there is no second, in-memory way in (#435), because reading the file
+whole needs about 12 GB.
 
 That ordering is the whole safety argument, so it is checked per row group rather than sampled:
 a violation anywhere means the value-dir would carry rows in an order the current code would not
@@ -72,10 +73,8 @@ _ENTITY_ALIASES = (_ENTITY_ID, "priogrid_gid")
 class ImplausibleArtifact(Exception):
     """The artifact streamed cleanly but its geography violates C-72.
 
-    Distinct from :class:`NotStreamable` because the two need opposite responses. "I cannot
-    stream this" should fall back to the in-memory path; "this data is invalid" must **not** —
-    the in-memory path would reach the same verdict after paying the full 12.2 GB peak, and
-    C-72 requires the request to fail loud either way.
+    Distinct from :class:`NotStreamable`, so the log can say which it was: "this file is not in
+    the form the reader takes" or "this data is invalid". Both refuse the file.
 
     The check runs per chunk, before anything is committed. It used to run on the reconstructed
     dataset *after* ``write_value_dir`` had already replaced the cache slot — so a bad artifact
@@ -89,8 +88,8 @@ class ImplausibleArtifact(Exception):
 class NotStreamable(Exception):
     """The artifact does not satisfy the streaming precondition.
 
-    Raised — never swallowed here — so the caller falls back to the in-memory constructor
-    rather than writing a value-dir whose row order the current code would not have produced.
+    Raised — never swallowed here — so the caller refuses the file rather than writing a
+    value-dir whose row order the dataset's constructor would not have produced.
     """
 
 
@@ -153,8 +152,8 @@ def stream_to_value(
     if missing_meta:
         raise NotStreamable(f"geo metadata columns absent from the artifact: {missing_meta}")
 
-    # CR-4: the in-memory path moves every remaining scalar column into `_feature_store` and
-    # records it in the manifest; this one reads only the named targets. If the artifact carries a
+    # CR-4: building the dataset from a whole frame moves every remaining scalar column into
+    # `_feature_store` and records it in the manifest; this reader takes only the named targets. If the artifact carries a
     # value column `targets` omits, the two paths would disagree on the same input, so refuse.
     value_cols = [
         c for c in schema_names
@@ -163,8 +162,8 @@ def stream_to_value(
     extra = [c for c in value_cols if c not in set(targets)]
     if extra:
         raise NotStreamable(
-            f"artifact carries value column(s) {extra} outside the requested targets — the "
-            f"in-memory path would keep them as features and this one would drop them"
+            f"artifact carries value column(s) {extra} outside the requested targets, which "
+            f"this reader would drop"
         )
 
     n_rows = pf.metadata.num_rows
@@ -174,7 +173,7 @@ def stream_to_value(
     # Pass 1 — the category vocabulary, so every chunk encodes against ONE ordered category set.
     # This is not cosmetic: `groupby(observed=True)` on a categorical key emits groups in
     # *category* order, so the served row order at `/country/...` depends on it. `astype("category")`
-    # on the whole column (what the in-memory path does) sorts the distinct values, so sorting the
+    # on the whole column (what the dataset's constructor does) sorts the distinct values, so sorting the
     # union here reproduces it exactly. One row group is resident at a time.
     categories: Dict[str, set] = {c: set() for c in categorical_cols if c in schema_names}
     if categories:
@@ -271,8 +270,8 @@ def stream_to_value(
             null_cols = [c for c in metadata_cols if geo_df[c].isna().any()]
             if null_cols:
                 raise NotStreamable(
-                    f"row group {rg} has null geo metadata in {null_cols} — the in-memory path "
-                    f"would backfill those rows per entity and this one would not"
+                    f"row group {rg} has null geo metadata in {null_cols}; this reader does not "
+                    f"fill a cell's missing place from its other months"
                 )
             assert_plausible_chunk(geo_df, rg)
             for col, cats in ordered_categories.items():
@@ -296,14 +295,14 @@ def stream_to_value(
     if row != n_rows:
         raise NotStreamable(f"streamed {row} rows but the artifact declares {n_rows}")
 
-    # Density, verified from the streamed index rather than assumed. The in-memory path would
-    # have dense-filled here; if anything is missing, the two paths would disagree.
+    # Density, verified from the streamed index rather than assumed. The dataset's constructor
+    # would fill a missing cell-month with zeros; this reader refuses a file that needs it.
     unique_months = np.unique(time_out)
     unique_cells = np.unique(unit_out)
     if len(unique_months) * len(unique_cells) != n_rows:
         raise NotStreamable(
             f"grid is not dense: {len(unique_months)} months x {len(unique_cells)} cells "
-            f"!= {n_rows} rows — the in-memory path would fill it, this one would not"
+            f"!= {n_rows} rows: at least one cell is missing in at least one month"
         )
     # C-87: every entity must be present in the last time step, else the dense fill would have
     # dropped it and the constructor would have refused. Density above plus an equal per-month
@@ -311,8 +310,7 @@ def stream_to_value(
     last_month_cells = unit_out[time_out == unique_months[-1]]
     if len(last_month_cells) != len(unique_cells):
         raise NotStreamable(
-            "the last time step does not carry every entity — the in-memory path would refuse "
-            "this artifact (C-87)"
+            "the last time step does not carry every entity"
         )
 
     np.savez(out_dir / "index.npz", time=time_out, unit=unit_out)

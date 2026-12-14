@@ -1,65 +1,46 @@
-"""C-72: the ingestion path rejects schema-valid-but-implausible prediction values
-(non-finite or negative fatality samples) before they are cached and served to FAO.
+"""The plausibility rules of a forecast's values and of its places: draws that are not finite or
+are negative, coordinates out of range, country codes that are not three letters.
 
-These drive the **legacy download+parse path** (via `/historical`) — post-S1 (#264) a *forecast*
-is served only from a manifested wire run, where the same `validate_value_plausibility` /
-`validate_metadata_plausibility` guards run in `wire_reader.build_dataset` (see
-`test_wire_golden_fixture.py`). The validation logic is shared, so exercising it on the legacy path
-covers both."""
-
-import io
+The rules are tested on the dataset itself. They run where a forecast is assembled from a delivery
+(`wire_reader.build_dataset`, see `test_wire_golden_fixture.py`) and at every read of the disk cache
+(`test_disk_cache_resilience.py`). The recorded deaths have their own checks in the streaming
+reader (`test_historical_stream_service.py`) and the input gate."""
 
 import numpy as np
 import pytest
-from fastapi import HTTPException
 
 from tests.conftest import make_fao_df
-from tests.test_format_cascade import _manager_with_bytes
+from views_crafdapi.data.handlers import ForecastDataset
 
 pytestmark = pytest.mark.layer2_data
 
 
-def _parquet_bytes(df):
-    buf = io.BytesIO()
-    df.to_parquet(buf)
-    return buf.getvalue()
-
-
-def test_plausible_forecast_passes(tmp_path):
+def test_plausible_forecast_passes():
     df = make_fao_df(n_cells=4, n_months=2, n_samples=5, seed=3)  # rng.random -> non-negative
-    mgr, mock_pm = _manager_with_bytes(tmp_path, _parquet_bytes(df))
-    result = mgr._get_latest_dataframe(mock_pm, "test-key", "historical")
-    assert result is not None
+    ForecastDataset(df).validate_value_plausibility()             # no exception
 
 
-def test_negative_prediction_is_rejected(tmp_path):
+def test_negative_prediction_is_rejected():
     df = make_fao_df(n_cells=4, n_months=2, n_samples=5, seed=3)
     idx = df.index[0]
     bad = np.asarray(df.at[idx, "pred_test"], dtype=float).copy()
     bad[0] = -1.0  # a single negative fatality sample
     df.at[idx, "pred_test"] = bad
-
-    mgr, mock_pm = _manager_with_bytes(tmp_path, _parquet_bytes(df))
-    with pytest.raises(HTTPException) as exc:
-        mgr._get_latest_dataframe(mock_pm, "test-key", "historical")
-    assert exc.value.status_code == 500
+    with pytest.raises(ValueError):
+        ForecastDataset(df).validate_value_plausibility()
 
 
-def test_nonfinite_prediction_is_rejected(tmp_path):
+def test_nonfinite_prediction_is_rejected():
     df = make_fao_df(n_cells=4, n_months=2, n_samples=5, seed=3)
     idx = df.index[1]
     bad = np.asarray(df.at[idx, "pred_other"], dtype=float).copy()
     bad[2] = np.inf
     df.at[idx, "pred_other"] = bad
-
-    mgr, mock_pm = _manager_with_bytes(tmp_path, _parquet_bytes(df))
-    with pytest.raises(HTTPException) as exc:
-        mgr._get_latest_dataframe(mock_pm, "test-key", "historical")
-    assert exc.value.status_code == 500
+    with pytest.raises(ValueError):
+        ForecastDataset(df).validate_value_plausibility()
 
 
 # ── C-72 metadata facet: geographic-metadata plausibility ───────────────────────
-from views_crafdapi.data.handlers import ForecastDataset  # noqa: E402
 
 
 def _ds(seed=3):
@@ -125,12 +106,3 @@ def test_negative_gaul_code_accepted():
     ds = _ds()
     ds.geo_metadata.iloc[0, ds.geo_metadata.columns.get_loc("admin1_gaul1_code")] = -3730
     ds.validate_metadata_plausibility()  # no raise — negative GAUL codes are valid
-
-
-def test_bad_metadata_rejected_at_ingestion(tmp_path):
-    df = make_fao_df(n_cells=4, n_months=2, n_samples=5, seed=3)
-    df.loc[df.index[0], "pg_xcoord"] = 9999.0  # impossible longitude
-    mgr, mock_pm = _manager_with_bytes(tmp_path, _parquet_bytes(df))
-    with pytest.raises(HTTPException) as exc:
-        mgr._get_latest_dataframe(mock_pm, "test-key", "historical")
-    assert exc.value.status_code == 500

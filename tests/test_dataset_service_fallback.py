@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from tests.conftest import make_fao_df, store_stand_in
+from tests.conftest import make_history_bytes, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from tests.test_dataset_service_wire import HASH, _service
 from views_crafdapi.managers.prediction import SHARD_ARTIFACT_TYPE, SIDECAR_ARTIFACT_TYPE
@@ -46,9 +46,7 @@ def _good_then_bad_manager(run, *, created_at):
     bad_manifest = dict(run.manifest)
     bad_manifest["shards"] = [dict(bad_manifest["shards"][0], sha256="0" * 64)]  # wrong hash
 
-    legacy_df = make_fao_df()
-    buf = io.BytesIO()
-    legacy_df.to_parquet(buf)
+    buf = io.BytesIO(make_history_bytes())
 
     mgr = store_stand_in()
     def latest_manifest():
@@ -78,7 +76,7 @@ def _good_then_bad_manager(run, *, created_at):
                             file_hash="h", created_at="2026", filename="legacy.parquet")
     legacy_prov.to_dict.return_value = {"file_id": "legacy_1", "source": "datafactory"}
     mgr.get_latest_provenance.return_value = legacy_prov
-    mgr._legacy_rows = len(legacy_df)
+    mgr._legacy_rows = 24   # 4 months of 6 cells
     return mgr, state
 
 

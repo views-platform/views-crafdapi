@@ -1,6 +1,6 @@
 # ADR-048: The delivery being served is kept apart from the newest one
 
-**Status:** Accepted by the maintainer on 2026-12-14.
+**Status:** Accepted by the maintainer on 2026-12-14; §3 amended the same day (#435), not yet read by the maintainer.
 **Date:** 2026-12-14
 **Deciders:** Simon (maintainer)
 **Consulted:**
@@ -81,6 +81,11 @@ A delivery the gate refuses never reaches the served slot.
 When the gate refuses the newest delivery and nothing is being served (after a restart), the loader
 loads the served slot, judges it with the gate again, and serves it if it passes. The same holds for
 recorded deaths refused beside the same forecast: the recorded deaths of the served slot are served.
+
+*Amended 2026-12-14 (#435):* recorded deaths that could not be loaded at all (a file the service
+cannot read, or a failed download) are treated like recorded deaths the gate refused. Beside the
+same forecast, the ones already served stay served and stay in the served slot, in a running
+service and after a restart; `/health` then reports that the newest delivery could not be loaded.
 
 `/health` stays degraded while the newest delivery is refused, as ADR-047 says, so the alert still
 fires.

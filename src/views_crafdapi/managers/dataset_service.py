@@ -1,8 +1,10 @@
 """The forecast/historical data-fetch pipeline (epic #144, S2).
 
 `DatasetService` owns the three-tier fetch — in-memory cache → disk cache → remote
-Appwrite download → format-cascade parse → `ForecastDataset` construction →
-value/metadata plausibility → disk-cache write → provenance lineage.
+Appwrite download. A forecast is assembled from its manifested wire run, a month at a time; the
+recorded deaths are streamed from their parquet file, a row group at a time, and a file that
+reader cannot take is refused (#435). Both are checked for plausibility, written to the disk
+cache, and their provenance recorded.
 It was extracted from `CrafdApiManager._get_latest_dataframe` (a 205-LOC method) so
 the data pipeline has one reason to change (the fetch/cache strategy), separate
 from the HTTP surface (routing) and lifecycle that remain in `CrafdApiManager`.
@@ -13,7 +15,6 @@ cache-stats all see the same objects), along with the API-key hash and staleness
 callables (single source of truth) and a config getter. Behaviour is byte-identical
 to the pre-extraction method.
 """
-import io
 import logging
 import os
 import time
@@ -514,153 +515,16 @@ class DatasetService:
         # implementation of the file-cache check + download + empty guard.
         file_bytes = self._download_file_bytes(manager, file_id, current_time)
 
-        # #98: for historical, try the streaming ingest first. It writes the value-dir
-        # a row group at a time instead of decoding the 28.4M-row artifact into one pandas frame
-        # and copying out of it — measured on the real artifact, 3.9 GB peak against ~9.8 GB, and
-        # flat rather than linear in the row count. It returns None when the artifact does not
-        # satisfy the already-dense-and-sorted precondition, and the unchanged in-memory path
-        # below then runs exactly as before.
-        if category == "historical":
-            streamed = self._try_stream_historical(
-                api_key_hash, category, file_bytes, file_id, provenance, cache, current_time
-            )
-            if streamed is not None:
-                return streamed
-
-        # Try to read with different formats and encodings
-        df = None
-        errors = []
-
-        # Try parquet first (common for prediction data)
-        try:
-            df = pd.read_parquet(io.BytesIO(file_bytes))
-            logger.info("Successfully read file as parquet")
-        except Exception as e:
-            errors.append(f"Parquet: {str(e)}")
-            if file_bytes[:4] == b"PAR1":
-                err_msg = f"File {file_id} has parquet header but failed to parse: {e}"
-                logger.error(err_msg)
-                raise HTTPException(status_code=500, detail=err_msg)
-
-        # Try CSV with utf-8 only — latin-1/iso-8859-1/cp1252 accept any byte
-        # sequence, which masks format detection failures and produces garbage.
-        if df is None:
-            try:
-                df = pd.read_csv(io.BytesIO(file_bytes), encoding='utf-8')
-                logger.info("Successfully read file as CSV with utf-8 encoding")
-            except Exception as e:
-                errors.append(f"CSV (utf-8): {str(e)}")
-
-        # Try JSON
-        if df is None:
-            try:
-                df = pd.read_json(io.BytesIO(file_bytes))
-                logger.info("Successfully read file as JSON")
-            except Exception as e:
-                errors.append(f"JSON: {str(e)}")
-
-        # Pickle is intentionally NOT in the cascade: pd.read_pickle() uses Python's
-        # pickle.load(), which executes arbitrary code during deserialization — a remote
-        # code-execution path on untrusted Appwrite bytes. No production
-        # file uses pickle (all are parquet), so it is excluded entirely.
-
-        # Try feather
-        if df is None:
-            try:
-                df = pd.read_feather(io.BytesIO(file_bytes))
-                logger.info("Successfully read file as feather")
-            except Exception as e:
-                errors.append(f"Feather: {str(e)}")
-
-        # If all attempts failed, raise an error with details
-        if df is None:
-            error_details = "\n".join(errors)
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to parse file. Attempted formats:\n{error_details}"
-            )
-
-        # Memory: downcast the low-cardinality geography name/ISO3 columns to `category` before
-        # building the dataset, and drop the raw bytes.
-        #
-        # **Corrected 2026-08-18.** This comment previously claimed the four columns
-        # "cost ~6-7 GB" held as object strings. That figure came from `memory_usage(deep=True)`,
-        # which sums `sys.getsizeof` per element and therefore counts each shared string object
-        # once per row. Arrow's `to_pandas` interns repeated values, so an object column of a few
-        # hundred distinct labels costs one pointer per row (~8 bytes), not a string per row.
-        # Measured on the real 28.4M-row artifact, reading these four columns dictionary-encoded
-        # rather than as objects moves peak RSS by ~0.7 GB, not ~6 GB. The cast is kept — it is
-        # cheap, it makes the dtype explicit rather than incidental, and `groupby(observed=True)`
-        # downstream depends on it — but it is not what makes the cold load fit.
-        # The `*_code` columns stay numeric.
-        for _col in ForecastDataset._CATEGORICAL_METADATA_COLS:
-            if _col in df.columns and df[_col].dtype == object:
-                df[_col] = df[_col].astype("category")
-
-        # `del file_bytes` alone was a no-op: `_download_file_bytes` stored the same object in
-        # `self._file_cache`, so the local name was not the last reference and nothing was freed.
-        # Drop the cache entry too — the wire path already does exactly this for each shard, for
-        # exactly this reason. The artifact is about to be persisted to the disk cache, so the
-        # bytes have no second reader.
-        self._file_cache.pop(file_id, None)
-        del file_bytes
-
-        # Create a ViewsDataset from the dataframe
-        try:
-            if category == "historical":
-                targets = self._configs_getter().get("historical_targets")
-                if not targets:
-                    index_cols = {"month_id", "priogrid_id", "priogrid_gid"}
-                    meta_cols = set(ForecastDataset._METADATA_COLS)
-                    targets = [c for c in df.columns if c not in index_cols | meta_cols]
-                    logger.info(f"Auto-detected historical targets: {targets}")
-                dataset = ForecastDataset(df, targets=targets)
-            else:
-                dataset = ForecastDataset(df)
-            # Reject schema-valid-but-implausible values before they are cached and
-            # served to FAO — prediction values (non-finite / negative) and geographic
-            # metadata (out-of-range coordinates, malformed ISO3, negative GAUL codes).
-            # Release the source frame before validation and the disk-cache write.
-            # `ForecastDataset` copies what it keeps (`to_array_columns` copies, `sort_index`
-            # copies, the geo table is taken with `.copy()`), so after construction nothing in
-            # the dataset points at `df` — but the local name did, which kept the full decoded
-            # artifact resident through `to_value()`. On the 28.4M-row historical that is the
-            # single largest avoidable term in the cold-start peak.
-            del df
-            dataset.validate_value_plausibility()
-            dataset.validate_metadata_plausibility()
-        except Exception as e:
-            logger.error(f"Failed to create ViewsDataset: {e}", exc_info=True)
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to process downloaded data into a valid dataset."
-            )
-
-        # Write processed dataset to disk cache for other workers to use, keyed on the artifact's
-        # file id. Since S1/#264 this path is `/historical`-only: a forecast never reaches it.
-        self._disk_cache.write(
-            api_key_hash, category, dataset, file_id,
-            source_kind="legacy", provenance=provenance.to_dict(),
+        # The recorded deaths are read a row group at a time (#98): the 28-million-row file is never
+        # decoded whole. There is no second way in: a file the streaming reader cannot take is
+        # refused (#435). Reading it whole into pandas needed about 12 GB inside a process with a
+        # 24 GB limit, enough to get the service killed; without the recorded deaths the forecast
+        # is still served (ADR-046 §5) and /health says so.
+        return self._stream_historical(
+            api_key_hash, category, file_bytes, file_id, provenance, cache, current_time
         )
 
-        # Update in-memory cache with the processed dataframe from the dataset, keyed on the
-        # artifact's own file id (this path is historical-only, so there is no manifest identity).
-        dataset.source_file_id = file_id   # which delivery, for the bulk files (#203)
-        cache["data"] = dataset.dataframe
-        cache["file_id"] = file_id
-        cache["timestamp"] = current_time
-        cache["dataset"] = dataset
-        cache["source_kind"] = "legacy"  # S5 (#207): powers the §4.4 zero-manifest guard
-        cache["provenance"] = provenance.to_dict()  # lineage of the served artifact
-
-        logger.info(f"Successfully loaded {category} dataframe with {len(dataset.dataframe)} rows")
-
-        # S1 (#264): the legacy path is `/historical`-only now — a forecast never reaches here (it is
-        # served from a manifested run or fails visible above), so no forecast serving-state is set.
-
-        return dataset.copy()
-
-    def _try_stream_historical(
+    def _stream_historical(
         self,
         api_key_hash: str,
         category: str,
@@ -669,17 +533,15 @@ class DatasetService:
         provenance,
         cache: Dict[str, Any],
         current_time: float,
-    ) -> Optional[ForecastDataset]:
+    ) -> ForecastDataset:
         """#98: assemble the historical value-dir without decoding the artifact whole.
 
-        Returns the served dataset on success, or ``None`` to fall through to the in-memory
-        path — which is what happens for any artifact that is not already dense and in
-        ``sort_index()`` order, and for any failure at all. This is a memory optimisation, so
-        it is never allowed to be the reason a request fails: everything it can raise is caught
-        and degrades to the path that was already there.
+        Returns the served dataset. A file that is not already dense and in ``sort_index()``
+        order, or that the reader fails on for any other reason, is refused with a 500 and an
+        ERROR naming why (#435): the loader then serves the forecast without its recorded deaths.
 
         The staged dir is adopted with the same ``write_value_dir`` the wire path uses, then read
-        back memory-mapped, so the served dataset is the one ``from_value`` produces either way.
+        back memory-mapped, so the served dataset is the one ``from_value`` produces.
         """
         staging = None
         try:
@@ -687,9 +549,9 @@ class DatasetService:
             staging = self._disk_cache.staging_dir(api_key_hash, category)
             artifact = staging / "_artifact.parquet"
             artifact.write_bytes(file_bytes)
-            # The bytes are on disk now; drop the in-memory copy AND the cache entry that
-            # otherwise keeps it alive for the rest of the process's life.
-            self._file_cache.pop(file_id, None)
+            # The bytes are on disk now. The cache entry that would keep them alive for the rest
+            # of the process's life is dropped in the `finally` below, on every way out; the
+            # bytes themselves live until this call and its caller return.
 
             names = list(pq.ParquetFile(artifact).schema_arrow.names)
             if not targets:
@@ -731,30 +593,30 @@ class DatasetService:
             )
             return dataset.copy()
         except historical_stream.ImplausibleArtifact as e:
-            # An implausible value is not a streaming problem, so it must not be answered by trying the other
-            # streamer. The in-memory path would reach the same verdict after paying the full
-            # ~12 GB peak this change exists to avoid, and falling back once left the *adopted*
-            # bad value-dir in the cache slot for the next request to serve unvalidated. Fail
-            # loud here, with the same 500 the in-memory path raises.
             logger.error("Historical artifact failed plausibility while streaming: %s", e)
             raise HTTPException(
                 status_code=500,
                 detail="Failed to process downloaded data into a valid dataset.",
             ) from e
         except historical_stream.NotStreamable as e:
-            logger.info(
-                "Historical artifact is not streamable (%s); using the in-memory path", e
-            )
-            return None
+            logger.error("The recorded deaths are refused: the file is not in the form the "
+                         "streaming reader takes (%s)", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to process downloaded data into a valid dataset.",
+            ) from e
         except HTTPException:
-            raise  # the plausibility refusal above — not something to fall back from
-        except Exception as e:  # noqa: BLE001 — an optimisation must never fail the request
-            logger.warning(
-                "Streamed historical ingest failed (%s); falling back to the in-memory path",
-                e, exc_info=True,
-            )
-            return None
+            raise
+        except Exception as e:
+            # Not a verdict on the file: a full disk, a slot that could not be adopted or read
+            # back, or a defect here ends up in this branch too.
+            logger.error("The recorded deaths could not be loaded: reading the file failed (%s)", e, exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to process downloaded data into a valid dataset.",
+            ) from e
         finally:
+            self._file_cache.pop(file_id, None)
             if staging is not None:
                 self._disk_cache.discard_staging(staging)
 

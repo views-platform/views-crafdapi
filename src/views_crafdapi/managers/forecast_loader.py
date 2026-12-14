@@ -147,17 +147,19 @@ class ForecastLoader:
                 # The refused delivery is gone from the store and the served one is the newest
                 # again: /health reports on what is served, not on a delivery no longer offered.
                 self._refused, self._gate_report = None, self._served.gate_report
+                self._failed_at = None
             if self._served is not None and delivered == self._seen and (
                     self._retry_at is None or time.time() < self._retry_at):
                 return False
             if self._refused is not None and delivered == self._refused[0] and time.time() < self._refused[1]:
                 return False   # the gate refused this delivery; judging it again would find the same
             forecast = self._service.get_latest_dataset(manager, self._key, "forecast")
+            history_failed = False
             try:
                 history = self._service.get_latest_dataset(manager, self._key, "historical")
-            except Exception as e:   # the forecast is still served; slices of past months answer 503
+            except Exception as e:   # the forecast is still served; see below for which history
                 logger.error("loader: the recorded deaths could not be loaded: %s", e)
-                history = None
+                history, history_failed = None, True
             (forecast, _), (history, history_provenance) = (self._fresh(forecast, "forecast"),
                                                              self._fresh(history, "historical"))
             if forecast is None or self._stopping.is_set():
@@ -165,23 +167,35 @@ class ForecastLoader:
             run_id = (self._service.served_forecast_provenance() or {}).get("run_id")
             delivery, report = self._judge(forecast, history, run_id, history_provenance)
             self._gate_report = report
-            if self._served is None and (report.forecast_refused or report.history_refused):
+            # New recorded deaths that the gate refuses, or that could not be loaded at all, are
+            # treated alike: beside an unchanged forecast, the good ones already served stay.
+            history_unusable = report.history_refused or history_failed
+            if self._served is None and (report.forecast_refused or history_unusable):
                 # After a restart: nothing is served, and the newest delivery is refused. Serve
                 # the delivery kept apart as served instead, if it still passes (ADR-048). A
                 # failure here falls through to the refusal below, so the refused delivery is
                 # still judged again only within the hour.
                 try:
                     if self._serve_the_kept_delivery(forecast, report, delivered):
+                        if history_failed:   # /health: the newest recorded deaths are not in it
+                            self._failed_at = time.time()
                         return True
                 except Exception as e:
                     logger.error("loader: the delivery kept as served could not be served: %r", e)
-            keeps_good_history = (report.history_refused and self._served is not None
+            keeps_good_history = (history_unusable and self._served is not None
                                   and self._served.history is not None
                                   and _same_delivery(forecast, self._served.forecast))
             if report.forecast_refused or keeps_good_history:
-                # Not handed over. For new recorded deaths refused beside an unchanged forecast,
-                # handing over would replace the good recorded deaths served now with none.
+                # Not handed over. For new recorded deaths that are unusable beside an unchanged
+                # forecast, handing over would replace the good ones served now with none.
                 self._refused = (delivered, time.time() + RETRY_SECONDS)
+                if history_failed and not report.forecast_refused:
+                    # Nothing was judged unfit: the newest file could not be loaded. /health says
+                    # so through `forecast_loading`, as for any delivery that failed to load.
+                    self._failed_at = self._failed_at or time.time()
+                    logger.error("loader: the newest recorded deaths could not be loaded; those "
+                                 "served before stay, beside forecast %s", getattr(forecast, "source_file_id", None))
+                    return False
                 self._failed_at = None   # it loaded; it was judged unfit, which /health reports
                 logger.error("loader: the gate refused %s %s; %s",
                              "forecast" if report.forecast_refused else "the recorded deaths beside forecast",

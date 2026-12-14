@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from tests.conftest import make_fao_df, store_stand_in
+from tests.conftest import make_history_bytes, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from views_crafdapi.managers.dataset_service import DatasetService
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
@@ -101,9 +101,7 @@ def test_forecast_no_manifest_fails_visible_but_historical_still_legacy():
     """S1 (#264): a **forecast** with no manifest and no last-good manifested run fails visible
     (503) — never a loose legacy artifact. `/historical` with no manifest still serves legacy
     (loose files, unchanged)."""
-    df = make_fao_df()
-    buf = io.BytesIO()
-    df.to_parquet(buf)
+    buf = io.BytesIO(make_history_bytes())
 
     svc = _service()
     mgr = store_stand_in()
@@ -124,16 +122,14 @@ def test_forecast_no_manifest_fails_visible_but_historical_still_legacy():
 
     # historical: still falls back to legacy, unchanged.
     out = svc.get_latest_dataframe(mgr, "key", "historical")
-    assert len(out) == len(df)
+    assert len(out) == 24   # 4 months of 6 cells
     mgr.get_latest_provenance.assert_called_once()
 
 
 def test_a_history_downloaded_directly_carries_its_store_file_id():
     """The bulk files are named by the store's file id of the history (#203). A history loaded
     without it would get a file built for every request, never kept."""
-    df = make_fao_df()
-    buf = io.BytesIO()
-    df.to_parquet(buf)
+    buf = io.BytesIO(make_history_bytes())
     svc = _service()
     mgr = store_stand_in()
     prov = MagicMock(file_id="legacy_1", source="datafactory", methodology_version="v1",
@@ -150,9 +146,7 @@ def test_a_history_downloaded_directly_carries_its_store_file_id():
 def _legacy_manager_with_manifest(run, *, manifest_bytes=None):
     """A manager that returns a manifest whose run cannot be served (e.g. a malformed/corrupt
     manifest) AND has a working legacy path — to prove fail-safe fallback."""
-    df = make_fao_df()
-    buf = io.BytesIO()
-    df.to_parquet(buf)
+    buf = io.BytesIO(make_history_bytes())
     mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = run.manifest_doc
 
@@ -181,7 +175,7 @@ def _legacy_manager_with_manifest(run, *, manifest_bytes=None):
     mgr._legacy_bytes = buf.getvalue()
     # legacy download is the SAME download_prediction; route legacy file_id to the parquet
     bytes_by_id["legacy_1"] = buf.getvalue()
-    return mgr, len(df)
+    return mgr, 24   # 4 months of 6 cells
 
 
 def _multi_wire_manager(mrun):
@@ -314,9 +308,7 @@ def test_unsupported_contract_version_fails_visible_not_legacy():
 
 def test_historical_never_takes_the_wire_path():
     """Only forecasts are manifest-first; historical is unconditionally legacy."""
-    df = make_fao_df()
-    buf = io.BytesIO()
-    df.to_parquet(buf)
+    buf = io.BytesIO(make_history_bytes())
 
     svc = _service()
     mgr = store_stand_in()
@@ -344,7 +336,6 @@ def _rekey_manager(runs_by_fileid, *, with_legacy=False):
     of ``runs_by_fileid`` (a `MultiShardRun`), ``None`` (no manifest), or the string ``"RAISE"``
     (a lookup blip). Flip ``state['current']`` to simulate a new run, a rollback to a previous
     run, a quarantine-to-nothing, or an Appwrite blip. Optionally also serves a legacy fallback."""
-    from tests.conftest import make_fao_df
 
     state = {"current": None, "created_at": _recent()}
     mgr = store_stand_in()
@@ -387,11 +378,8 @@ def _rekey_manager(runs_by_fileid, *, with_legacy=False):
 
     legacy_rows = 0
     if with_legacy:
-        df = make_fao_df()
-        buf = io.BytesIO()
-        df.to_parquet(buf)
-        bytes_by_id["legacy_1"] = buf.getvalue()
-        legacy_rows = len(df)
+        bytes_by_id["legacy_1"] = make_history_bytes()
+        legacy_rows = 24   # 4 months of 6 cells
         prov = MagicMock(file_id="legacy_1", source="datafactory", methodology_version="v1",
                          file_hash="h", created_at="2026", filename="legacy.parquet")
         prov.to_dict.return_value = {"file_id": "legacy_1", "source": "datafactory"}
