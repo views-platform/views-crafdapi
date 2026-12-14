@@ -75,6 +75,7 @@ class CrafdDiskCacheManager:
         self._cache_dir = cache_dir
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._ttl_seconds = ttl_seconds
+        self._one_process_lock: Optional[filelock.FileLock] = None   # taken by sweep_scratch
         self._salt_cache: Optional[bytes] = None
         # Resolve the partition salt once, at construction (startup), so _partition() stays a pure,
         # non-raising computation on the per-request serve path (#341 review, finding 1).
@@ -126,6 +127,8 @@ class CrafdDiskCacheManager:
         from it without the salt (#323). Deterministic — same key-hash -> same label; distinct
         key-hashes -> distinct labels."""
         return hmac.new(self._salt(), api_key_hash.encode(), hashlib.sha256).hexdigest()[:16]
+
+    _ONE_PROCESS_LOCK = ".one_process.lock"   # held by the process that swept at start (#243)
 
     # ADR-048: each kind of data has two slots. The newest slot holds the delivery as last
     # downloaded; the served slot holds the delivery partners are getting, and changes only when
@@ -369,6 +372,41 @@ class CrafdDiskCacheManager:
                               self._value_dir(api_key_hash, category, self.SERVED))
         except Exception as e:
             logger.error("Could not remove the served %s: %r", category, e)
+
+    def sweep_scratch(self) -> int:
+        """Remove what a killed load left in the cache folder: every entry whose name ends in
+        `.tmp` (staging folders, half-written slots, half-written meta files, a half-written
+        salt). Call it once, when the service starts and before the first load: nothing of this
+        process is being written then. A forecast's staging folder is tens of gigabytes; without
+        this each kill during a load leaves one behind for good (#243).
+
+        Another process may be writing in the same folder (a second service started by hand), and
+        its scratch entries look the same. So the sweep first takes a lock on the folder, held
+        for as long as this object lives; if another process holds it, nothing is removed and an
+        error says so. Returns how many entries are really gone; what could not be removed is
+        logged as an error."""
+        if self._one_process_lock is None:
+            lock = filelock.FileLock(self._cache_dir / self._ONE_PROCESS_LOCK)
+            try:
+                lock.acquire(timeout=0)
+            except filelock.Timeout:
+                logger.error("Another process uses the dataset cache %s: its scratch entries are left "
+                             "alone, and so are any a killed load left behind", self._cache_dir)
+                return 0
+            self._one_process_lock = lock
+        removed, remaining = 0, []
+        for entry in self._cache_dir.glob("*.tmp"):
+            self._cleanup(entry)
+            if entry.exists():
+                remaining.append(entry.name)
+            else:
+                removed += 1
+        if removed:
+            logger.warning("Removed %d scratch entries a stopped load left in the dataset cache", removed)
+        if remaining:
+            logger.error("%d scratch entries in the dataset cache could not be removed: %s",
+                         len(remaining), sorted(remaining)[:10])
+        return removed
 
     def staging_dir(self, api_key_hash: str, category: str) -> Path:
         """S6b-2 (#208): a same-filesystem staging dir the wire assembler writes into, so

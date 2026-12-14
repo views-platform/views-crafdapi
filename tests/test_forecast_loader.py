@@ -461,3 +461,98 @@ def test_the_loader_reads_the_disk_slot_the_real_service_writes(tmp_path):
                              configs_getter=lambda: {}, api_key_hash_fn=hash_fn,
                              check_staleness_fn=lambda *a, **k: None)
     assert service.api_key_hash("server-key") == "h-server-key"
+
+
+async def _run_until(loader, done, after=None):
+    """Run the loader until `done()` is true (at most 10 s), then stop it. Fails if it never is."""
+    task = asyncio.create_task(loader.run(minutes=0.0005))
+    for _ in range(200):
+        if done():
+            break
+        await asyncio.sleep(0.05)
+    else:
+        loader.stop()
+        await task
+        raise AssertionError("the loader did not get there within 10 s")
+    result = after() if after else None
+    loader.stop()
+    await task
+    return result
+
+
+def test_what_a_killed_load_left_behind_is_removed_before_the_first_check(tmp_path):
+    """#243: the sweep runs once at start, before anything is loaded, and never again: a staging
+    folder made by a load in flight must not be removed under it. It runs off the event loop, so
+    requests are answered while tens of gigabytes are deleted."""
+    import threading
+
+    loader, service, store, _ = _loader(tmp_path)
+    leftover = tmp_path / "datasets" / "abc_forecast_value.0123.tmp"
+    leftover.mkdir(parents=True)
+    seen = {}
+    load, sweep = service.get_latest_dataset, loader._disk_cache.sweep_scratch
+
+    def loading(manager, key, category):
+        seen.setdefault("leftover_at_first_load", leftover.exists())
+        return load(manager, key, category)
+
+    def sweeping():
+        seen["sweep_thread"] = threading.current_thread()
+        return sweep()
+    service.get_latest_dataset = loading
+    loader._disk_cache.sweep_scratch = sweeping
+    in_flight = tmp_path / "datasets" / "abc_forecast_value.4567.tmp"
+
+    async def scenario():
+        await _run_until(loader, lambda: loader.served() is not None)
+        loader._stopping.clear()
+        in_flight.mkdir()
+        checks = store.get_latest_manifest.call_count
+        await _run_until(loader, lambda: store.get_latest_manifest.call_count >= checks + 3)
+
+    asyncio.run(scenario())
+    assert seen["leftover_at_first_load"] is False and not leftover.exists()
+    assert seen["sweep_thread"] is not threading.main_thread()
+
+
+def test_a_later_run_of_the_loader_does_not_sweep_a_load_in_flight(tmp_path):
+    """The folder made after the first load is still there after several more checks."""
+    loader, _, store, _ = _loader(tmp_path)
+    in_flight = tmp_path / "datasets" / "abc_forecast_value.4567.tmp"
+
+    async def scenario():
+        task = asyncio.create_task(loader.run(minutes=0.0005))
+        for _ in range(200):
+            if loader.served() is not None:
+                break
+            await asyncio.sleep(0.05)
+        in_flight.mkdir()
+        checks = store.get_latest_manifest.call_count
+        for _ in range(200):
+            if store.get_latest_manifest.call_count >= checks + 3:
+                break
+            await asyncio.sleep(0.05)
+        reached = store.get_latest_manifest.call_count >= checks + 3
+        loader.stop()
+        await task
+        return reached
+
+    assert asyncio.run(scenario()) is True
+    assert in_flight.exists()
+
+
+def test_the_sweep_runs_even_without_a_server_key(tmp_path):
+    loader, _, _, _ = _loader(tmp_path, key=None)
+    leftover = tmp_path / "datasets" / "abc_forecast_value.0123.tmp"
+    leftover.mkdir(parents=True)
+    asyncio.run(_run_until(loader, lambda: not leftover.exists()))
+
+
+def test_a_failing_sweep_does_not_keep_the_service_from_loading(tmp_path, monkeypatch):
+    loader, _, _, _ = _loader(tmp_path)
+
+    def broken():
+        raise RuntimeError("anything at all")
+    monkeypatch.setattr(loader._disk_cache, "sweep_scratch", broken)
+    asyncio.run(_run_until(loader, lambda: loader.served() is not None))
+    assert loader.served() is not None
