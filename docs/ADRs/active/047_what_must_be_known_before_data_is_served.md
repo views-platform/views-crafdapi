@@ -13,6 +13,9 @@
 **Amends:** ADR-042, the list of documents this repository keeps: it adds the data source
 descriptions.
 
+**Amended by:** ADR-048 (accepted 2026-12-14): "keep the last good delivery" (§2) holds after a
+restart too.
+
 ---
 
 ## In short

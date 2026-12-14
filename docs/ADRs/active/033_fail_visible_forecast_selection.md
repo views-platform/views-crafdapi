@@ -1,6 +1,6 @@
 # ADR-033: Fail-Visible Forecast Selection and Serving
 
-**Status:** Active (ratified 2026-07-28, S7/#252 — against the shipped S1–S6 behaviour); amended 2026-10-16 — §6a, the composed degraded-serving policy (epic #154); amended 2026-10-17 — §6a rule 8, integrity hashes are mandatory (#166); amended 2026-11-20 — §5, `GET /provenance/forecast` removed (#207, service specification). `/health` still reports the freshness verdict, the serving state with its refusal reason, and the build that wrote the served forecast. No route reports the served run's id any more.
+**Status:** Active (ratified 2026-07-28, S7/#252 — against the shipped S1–S6 behaviour); amended 2026-10-16 — §6a, the composed degraded-serving policy (epic #154); amended 2026-10-17 — §6a rule 8, integrity hashes are mandatory (#166); amended 2026-11-20 — §5, `GET /provenance/forecast` removed (#207, service specification); amended by ADR-048 (accepted 2026-12-14) — §6, the last good delivery stays served after a restart too, kept in its own slot on disk. `/health` still reports the freshness verdict, the serving state with its refusal reason, and the build that wrote the served forecast. No route reports the served run's id any more.
 **Deciders:** Simon (maintainer)
 **Records:** the decisions of Epic #244, from the 2026-07-27 expert-code-review of the run-0 non-serving incident (#243).
 

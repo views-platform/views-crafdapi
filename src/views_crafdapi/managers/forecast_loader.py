@@ -31,6 +31,7 @@ from views_crafdapi.forecast.serialize.bulk_file import write_bulk_file
 from views_crafdapi.gate import Delivery, Gate, Report, Settings
 from views_crafdapi.gate.checks import ALL_CHECKS
 from views_crafdapi.gate.measurements import MeasurementStore, measure
+from views_crafdapi.managers.dataset_service import _served_entry
 
 logger = logging.getLogger(__name__)
 
@@ -161,8 +162,19 @@ class ForecastLoader:
                                                              self._fresh(history, "historical"))
             if forecast is None or self._stopping.is_set():
                 return False
-            delivery, report = self._judge(forecast, history, history_provenance)
+            run_id = (self._service.served_forecast_provenance() or {}).get("run_id")
+            delivery, report = self._judge(forecast, history, run_id, history_provenance)
             self._gate_report = report
+            if self._served is None and (report.forecast_refused or report.history_refused):
+                # After a restart: nothing is served, and the newest delivery is refused. Serve
+                # the delivery kept apart as served instead, if it still passes (ADR-048). A
+                # failure here falls through to the refusal below, so the refused delivery is
+                # still judged again only within the hour.
+                try:
+                    if self._serve_the_kept_delivery(forecast, report, delivered):
+                        return True
+                except Exception as e:
+                    logger.error("loader: the delivery kept as served could not be served: %r", e)
             keeps_good_history = (report.history_refused and self._served is not None
                                   and self._served.history is not None
                                   and _same_delivery(forecast, self._served.forecast))
@@ -180,45 +192,116 @@ class ForecastLoader:
             if report.history_refused:   # the forecast is served without it (ADR-046 §5)
                 logger.error("loader: the gate refused the recorded deaths; the forecast is served without them")
                 history = None
-            if self._stopping.is_set():
-                return False
-            # The record is read now, before the hand-over: afterwards the routes read these
-            # datasets, and this thread must not (see the module's docstring).
-            record = self._measure(delivery if history is not None else replace(delivery, history=None))
-            self._build_bulk_files(forecast, history)
-            if self._stopping.is_set():
-                return False
-            state = dict(self._service.forecast_serving_state() or {})
-            previous = self._served
-            self._served = Served(
-                forecast=forecast, history=history, loaded_at=time.time(),
-                provenance=self._service.served_forecast_provenance(),
-                entry=self._service.served_forecast_entry(),
-                serving_state=state,
-                gate_report=report,
-            )
-            self._seen = delivered
-            # The newest run refused (the last good one served), or no history: try again within
-            # the hour, not at every check.
-            incomplete = state.get("degraded") or history is None
-            self._retry_at = time.time() + RETRY_SECONDS if incomplete else None
-            # Keep the previous delivery's files: a download that began before the hand-over may
-            # still open one. They go at the next new delivery.
-            keep = [(forecast, history)] + ([(previous.forecast, previous.history)] if previous else [])
-            try:
-                self._bulk_files.remove_other_deliveries(keep)
-            except Exception as e:   # a clean-up failure is not a failed load
-                logger.error("loader: removing old bulk files failed: %r", e)
-            self._failed_at = None
-            self._remember(record)
-            logger.info("loader: forecast %s and history %s are served",
-                        getattr(forecast, "source_file_id", None),
-                        getattr(history, "source_file_id", None))
-            return True
+            return self._hand_over(forecast, history, delivery, report,
+                                   provenance=self._service.served_forecast_provenance(),
+                                   seen=delivered, keep_as_served=True)
         except Exception as e:
             logger.error("loader: loading failed; the data already served stays: %r", e)
             self._failed_at = self._failed_at or time.time()
             return False
+
+    def _serve_the_kept_delivery(self, newest_forecast, newest_report: Report, delivered: tuple) -> bool:
+        """After a restart, the newest delivery was refused: hand over the delivery kept in the
+        served slots instead, judged again (ADR-048). For a refused forecast, the kept forecast
+        and its recorded deaths; for refused recorded deaths beside the same forecast, the newest
+        forecast with the kept recorded deaths. Returns True when something was handed over; the
+        refusal of the newest delivery stays what /health reports, and it is judged again within
+        the hour."""
+        key_hash = self._service.api_key_hash(self._key)
+        newest_id = getattr(newest_forecast, "source_file_id", None)
+        if newest_report.forecast_refused:
+            kept = self._disk_cache.read(key_hash, "forecast", enforce_ttl=False, served=True)
+            if kept is None or kept.get("file_id") == newest_id:
+                return False
+            forecast, provenance = kept["dataset"], dict(kept.get("provenance") or {})
+            entry = _served_entry(kept)
+        else:
+            # Only beside the same forecast: a new forecast is served without recorded deaths by
+            # the normal path, which also keeps it as served.
+            if self._disk_cache.served_file_id(key_hash, "forecast") != newest_id or newest_id is None:
+                return False
+            forecast = newest_forecast
+            provenance = dict(self._service.served_forecast_provenance() or {})
+            entry = self._service.served_forecast_entry()
+        kept_history = self._disk_cache.read(key_hash, "historical", enforce_ttl=False, served=True)
+        if kept_history is None and not newest_report.forecast_refused:
+            return False
+        history = kept_history["dataset"] if kept_history else None
+        history_provenance = dict(kept_history.get("provenance") or {}) if kept_history else {}
+        delivery, report = self._judge(forecast, history, provenance.get("run_id"), history_provenance)
+        if report.forecast_refused:
+            return False
+        if report.history_refused:
+            history = None
+        self._refused = (delivered, time.time() + RETRY_SECONDS)
+        self._failed_at = None
+        logger.error("loader: the newest delivery is refused; serving the delivery kept as served: "
+                     "forecast %s, history %s", getattr(forecast, "source_file_id", None),
+                     getattr(history, "source_file_id", None))
+        seen = (getattr(forecast, "source_file_id", None) if newest_report.forecast_refused else delivered[0],
+                getattr(history, "source_file_id", None))
+        # /health keeps reporting the refusal of the newest delivery (set by refresh); the kept
+        # delivery's own report goes with it in Served.
+        return self._hand_over(forecast, history, delivery, report, provenance=provenance, seen=seen,
+                               keep_as_served=False, entry=entry)
+
+    def _hand_over(self, forecast, history, delivery: Delivery, report: Report, *,
+                   provenance: Optional[dict], seen: tuple, keep_as_served: bool,
+                   entry: Optional[dict] = None) -> bool:
+        """Build the bulk files, then hand the delivery to the routes in one step. With
+        `keep_as_served`, the delivery also becomes the one kept in the served slots (ADR-048)."""
+        if self._stopping.is_set():
+            return False
+        # The record is read now, before the hand-over: afterwards the routes read these
+        # datasets, and this thread must not (see the module's docstring).
+        record = self._measure(delivery if history is not None else replace(delivery, history=None))
+        self._build_bulk_files(forecast, history)
+        if self._stopping.is_set():
+            return False
+        state = dict(self._service.forecast_serving_state() or {})
+        previous = self._served
+        self._served = Served(
+            forecast=forecast, history=history, loaded_at=time.time(),
+            provenance=provenance,
+            entry=entry if entry is not None else self._service.served_forecast_entry(),
+            serving_state=state,
+            gate_report=report,
+        )
+        self._seen = seen
+        # The newest run refused (the last good one served), or no history: try again within
+        # the hour, not at every check.
+        incomplete = state.get("degraded") or history is None
+        self._retry_at = time.time() + RETRY_SECONDS if incomplete else None
+        # Keep the previous delivery's files: a download that began before the hand-over may
+        # still open one. They go at the next new delivery.
+        keep = [(forecast, history)] + ([(previous.forecast, previous.history)] if previous else [])
+        try:
+            self._bulk_files.remove_other_deliveries(keep)
+        except Exception as e:   # a clean-up failure is not a failed load
+            logger.error("loader: removing old bulk files failed: %r", e)
+        self._failed_at = None
+        self._remember(record)
+        if keep_as_served:
+            self._keep_as_served(forecast, history)
+        logger.info("loader: forecast %s and history %s are served",
+                    getattr(forecast, "source_file_id", None),
+                    getattr(history, "source_file_id", None))
+        return True
+
+    def _keep_as_served(self, forecast, history) -> None:
+        """Make the served slots hold the delivery just handed over (ADR-048). A failure is
+        logged: the delivery is served; only the fallback after a restart is lost."""
+        key_hash = self._service.api_key_hash(self._key)
+        if not self._disk_cache.keep_as_served(key_hash, "forecast", getattr(forecast, "source_file_id", None)):
+            # Never pair the old kept forecast with new recorded deaths: keep none of either.
+            logger.error("loader: the served delivery could not be kept on disk; a restart while a "
+                         "delivery is refused would serve nothing")
+            self._disk_cache.drop_served(key_hash, "forecast")
+            self._disk_cache.drop_served(key_hash, "historical")
+            return
+        if history is None or not self._disk_cache.keep_as_served(
+                key_hash, "historical", getattr(history, "source_file_id", None)):
+            self._disk_cache.drop_served(key_hash, "historical")
 
     def _delivered_ids(self, manager) -> tuple:
         """The store's ids of the newest forecast manifest and the newest history file."""
@@ -237,13 +320,13 @@ class ForecastLoader:
                          "the server key cannot read the delivery table (rows.read)")
         return (forecast_id, history_id)
 
-    def _judge(self, forecast, history, history_provenance: dict) -> tuple[Delivery, Report]:
+    def _judge(self, forecast, history, run_id: Optional[str], history_provenance: dict) -> tuple[Delivery, Report]:
         """Run the gate on the loaded delivery, compared with the record of the delivery served
         before. Every finding is logged. A gate that cannot even be built from the delivery raises,
         and the load counts as failed: nothing unjudged is ever handed over."""
         delivery = Delivery.from_datasets(
             forecast, history,
-            run_id=(self._service.served_forecast_provenance() or {}).get("run_id"),
+            run_id=run_id,
             history_name=history_provenance.get("filename"),
             previous=self._measurements.latest(),
         )
@@ -336,3 +419,4 @@ def _same_delivery(a, b) -> bool:
     """Whether two loaded datasets are the same delivery (the store's id of what they came from)."""
     a_id, b_id = getattr(a, "source_file_id", None), getattr(b, "source_file_id", None)
     return a_id is not None and a_id == b_id
+
