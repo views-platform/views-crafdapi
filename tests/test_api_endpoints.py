@@ -286,6 +286,36 @@ class TestHealthShowsTheGate:
         assert "gate" not in client.get("/health", headers=HEADERS).json()
 
 
+class TestSliceSizeEstimate:
+    """#436: the estimate that decides a 413 before any work, against what the route really
+    sends. Measured on a real delivery (2026-12-14): writing an answer needs 3 times its size
+    in memory (the JSON text, the body, the bytes sent), and the estimate was 6 times the
+    answer's size. So the estimate must never be below 3 times the answer (it would let through
+    what the budget exists to stop), and above 9 times it would refuse far too early."""
+
+    SLICES = [
+        "/slice/grid/sb",                                   # every place, every month
+        "/slice/country/sb",
+        "/slice/admin1/ns",
+        "/slice/grid/sb?columns=sb_mean,sb_p_gt25",         # a column selection
+        "/slice/grid/os?months=2030-01",                    # one forecast month
+    ]
+
+    @pytest.mark.parametrize("route", SLICES)
+    def test_the_estimate_is_between_three_and_nine_times_the_answer(self, app_client, route):
+        client, _, _ = app_client
+        resp = client.get(route, headers=HEADERS)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        n_rows, n_columns = len(body["rows"]), len(body["columns"])
+        assert n_rows > 0
+        estimate = estimate_records_bytes(n_rows, n_columns, 0)
+        sent = len(resp.content)
+        assert 3 * sent <= estimate <= 9 * sent, (
+            f"{route}: estimate {estimate:,} B for an answer of {sent:,} B "
+            f"({estimate / sent:.1f} times; {sent / (n_rows * n_columns):.1f} B per value)")
+
+
 class TestHealthShowsTheProgramsOwnMemory:
     """#177: reported, never judged; and never the reason /health fails."""
 

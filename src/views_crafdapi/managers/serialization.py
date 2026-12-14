@@ -17,7 +17,17 @@ before computing it.
 #   forecast     13,110 rows x 17 keyed, 192 elements ->  96.7 MiB  =>  7,731 B/row => ~30 B/element
 #
 # Rounded UP, because this feeds a guard: over-estimating refuses slightly early, under-estimating
-# lets through the payload the guard exists to stop. (C-284.)
+# lets through the payload the guard exists to stop.
+#
+# Measured again on 2026-12-14 (#436), after the slice route moved to pandas `to_json`, on the
+# real delivery of July 2026 (128 draws), for seven slices from 0.4 MB to 325 MB of answer:
+# - an answer costs about 20 bytes per value (19.2 to 20.2);
+# - writing it needs 3 times its size in memory: the JSON text, the body it is put in, and the
+#   bytes sent are three copies;
+# - so writing needs about 60 bytes per value, and 120 is 2.0 times that (2.01 to 2.07).
+# The keyed constant therefore still errs on the safe side by a factor of two, and is kept.
+# `tests/test_api_endpoints.py::TestSliceSizeEstimate` holds the estimate between 3 and 9 times
+# the answer's size. (The sample-element constant is not used by any route any more.)
 _BYTES_PER_KEYED_VALUE = 120
 _BYTES_PER_SAMPLE_ELEMENT = 32
 
