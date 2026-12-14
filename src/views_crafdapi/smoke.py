@@ -31,7 +31,7 @@ from typing import Callable, List, Optional
 import pandas as pd
 import requests
 
-from views_crafdapi.client import CrafdApiClient
+from views_crafdapi.client import FIRST_MONTH_HEADER, LAST_RECORDED_MONTH_HEADER, CrafdApiClient
 from views_crafdapi.data_checks import (
     DataCheckError, check_forecast_summaries, check_history_file, check_levels_add_up, check_months,
 )
@@ -173,7 +173,7 @@ def check_data(base: str, key: str, expect_draws: Optional[int], timeout: float)
     the three levels."""
     try:
         country, headers = _read_bulk(base, key, "forecast", "country", timeout)
-        made_in = headers["X-Forecast-First-Month"]
+        made_in = headers[FIRST_MONTH_HEADER]
     except Exception as e:
         return [Result("data", False, f"country forecast file: {e!r}")]
 
@@ -181,7 +181,7 @@ def check_data(base: str, key: str, expect_draws: Optional[int], timeout: float)
         # Read inside its check: a broken history file fails this check only, not the others.
         history, history_headers = _read_bulk(base, key, "history", "country", timeout,
                                               columns=["month", "sb_actual"])
-        return check_history_file(history, made_in, history_headers.get("X-History-Last-Month"))
+        return check_history_file(history, made_in, history_headers.get(LAST_RECORDED_MONTH_HEADER))
 
     results = []
     for name, check in (

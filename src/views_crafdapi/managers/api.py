@@ -145,11 +145,11 @@ def _bulk_headers(kind: str, served, forecast_ds, historical_ds) -> dict:
     or the last recorded month a history file holds. A run without a known id has no run header."""
     if kind == "history":
         last = outcome_table.recorded_months(forecast_ds, historical_ds)[-1]
-        return {"X-History-Last-Month": month_id_to_date(last)}
-    headers = {"X-Forecast-First-Month": _forecast_first_month(forecast_ds)}
+        return {schema.LAST_RECORDED_MONTH_HEADER: month_id_to_date(last)}
+    headers = {schema.FIRST_MONTH_HEADER: _forecast_first_month(forecast_ds)}
     run = (served.provenance or {}).get("run_id")
     if isinstance(run, str) and _SAFE_RUN_ID.fullmatch(run):
-        headers["X-Forecast-Run"] = run
+        headers[schema.RUN_HEADER] = run
     return headers
 
 
@@ -871,7 +871,7 @@ class CrafdApiManager:
                 rows = table.to_json(orient="records", double_precision=15)
                 body = (
                     f'{{"level": {json.dumps(level)}, "outcome": {json.dumps(outcome)}, '
-                    f'"forecast_first_month": {json.dumps(_forecast_first_month(forecast_ds))}, '
+                    f'{json.dumps(schema.FIRST_MONTH_FIELD)}: {json.dumps(_forecast_first_month(forecast_ds))}, '
                     f'"columns": {json.dumps(table.columns.tolist())}, "rows": {rows}}}'
                 )
                 return Response(content=body, media_type="application/json")

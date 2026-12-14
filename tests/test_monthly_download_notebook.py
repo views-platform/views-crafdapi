@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from views_crafdapi import data_checks
+from views_crafdapi import client, data_checks
 
 NOTEBOOK = Path(__file__).parent.parent / "notebooks" / "04_monthly_download.ipynb"
 MADE_IN = "2026-07"
@@ -80,6 +80,8 @@ def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=()
     namespace = {name: getattr(data_checks, name) for name in (
         "PLACE_ID", "DataCheckError", "check_bulk_file_complete", "check_files_agree", "check_forecast_summaries",
         "check_history_file")}
+    namespace.update(FIRST_MONTH_HEADER=client.FIRST_MONTH_HEADER,          # as the notebook's import cell
+                     LAST_RECORDED_MONTH_HEADER=client.LAST_RECORDED_MONTH_HEADER)
     namespace.update(pd=pd, pq=__import__("pyarrow.parquet", fromlist=["parquet"]), paths=paths, source=source,
                      EXPECTED_DRAWS=expected_draws, DATA_DIR=tmp_path,
                      LEVELS=("grid", "admin1", "country"), OUTCOMES=("sb", "ns", "os"))
