@@ -127,11 +127,16 @@ class CrafdDiskCacheManager:
         key-hashes -> distinct labels."""
         return hmac.new(self._salt(), api_key_hash.encode(), hashlib.sha256).hexdigest()[:16]
 
-    def _value_dir(self, api_key_hash: str, category: str) -> Path:
-        return self._cache_dir / f"{self._partition(api_key_hash)}_{category}_value"
+    # ADR-048: each kind of data has two slots. The newest slot holds the delivery as last
+    # downloaded; the served slot holds the delivery partners are getting, and changes only when
+    # the loader hands a delivery over (keep_as_served). Both share one lock.
+    SERVED = "_served"
 
-    def _meta_path(self, api_key_hash: str, category: str) -> Path:
-        return self._cache_dir / f"{self._partition(api_key_hash)}_{category}_meta.json"
+    def _value_dir(self, api_key_hash: str, category: str, slot: str = "") -> Path:
+        return self._cache_dir / f"{self._partition(api_key_hash)}_{category}{slot}_value"
+
+    def _meta_path(self, api_key_hash: str, category: str, slot: str = "") -> Path:
+        return self._cache_dir / f"{self._partition(api_key_hash)}_{category}{slot}_meta.json"
 
     def _lock_path(self, api_key_hash: str, category: str) -> Path:
         return self._cache_dir / f"{self._partition(api_key_hash)}_{category}.lock"
@@ -145,8 +150,9 @@ class CrafdDiskCacheManager:
             self._cleanup(self._cache_dir / f"{api_key_hash}_{category}{suffix}")
 
     def read(self, api_key_hash: str, category: str,
-             enforce_ttl: bool = True) -> Optional[Dict[str, Any]]:
-        """Read a dataset reconstructed from its disk-cached value.
+             enforce_ttl: bool = True, served: bool = False) -> Optional[Dict[str, Any]]:
+        """Read a dataset reconstructed from its disk-cached value: the newest slot, or with
+        ``served=True`` the served slot (ADR-048).
 
         An entry older than the TTL is a **miss, not a deletion** (C-360, #157). The slot is the
         only copy of the last-good run, and the last-good fallback is bounded by the freshness SLA
@@ -166,8 +172,9 @@ class CrafdDiskCacheManager:
         """
         from views_crafdapi.data.handlers import ForecastDataset
 
-        value_dir = self._value_dir(api_key_hash, category)
-        meta_path = self._meta_path(api_key_hash, category)
+        slot = self.SERVED if served else ""
+        value_dir = self._value_dir(api_key_hash, category, slot)
+        meta_path = self._meta_path(api_key_hash, category, slot)
         lock_path = self._lock_path(api_key_hash, category)
 
         if not value_dir.exists() or not meta_path.exists():
@@ -308,6 +315,60 @@ class CrafdDiskCacheManager:
         except Exception as e:
             logger.warning("Failed to write disk cache: %s", e)
             return False
+
+    def keep_as_served(self, api_key_hash: str, category: str, file_id: Optional[str] = None) -> bool:
+        """Make the served slot hold what the newest slot holds now (ADR-048). The files are
+        hard-linked, not copied: no time and no disk space while both slots hold one delivery. A
+        later download replaces the newest slot by removing its names and renaming new files into
+        place, never by writing into the old files, so the served slot's files stay as they were.
+        The previous served delivery is deleted: at most two deliveries of a kind are kept.
+        With `file_id`, only when the newest slot holds that delivery. Returns False, logged, when
+        it could not be done; the newest slot is then unchanged."""
+        value_dir, meta_path = self._value_dir(api_key_hash, category), self._meta_path(api_key_hash, category)
+        served_dir = self._value_dir(api_key_hash, category, self.SERVED)
+        served_meta = self._meta_path(api_key_hash, category, self.SERVED)
+        tmp_dir = self._cache_dir / f"{self._partition(api_key_hash)}_{category}{self.SERVED}_value.tmp"
+        try:
+            with filelock.FileLock(self._lock_path(api_key_hash, category), timeout=30):
+                if not value_dir.exists() or not meta_path.exists():
+                    return False
+                with open(meta_path) as f:
+                    meta = json.load(f)
+                if file_id is not None and meta.get("file_id") != file_id:
+                    logger.error("Not keeping %s as served: the newest slot holds %s, not %s",
+                                 category, meta.get("file_id"), file_id)
+                    return False
+                if tmp_dir.exists():
+                    shutil.rmtree(tmp_dir)
+                shutil.copytree(value_dir, tmp_dir, copy_function=os.link)
+                served_meta.unlink(missing_ok=True)   # C-361: the meta goes before the data
+                if served_dir.exists():
+                    shutil.rmtree(served_dir)
+                os.replace(tmp_dir, served_dir)
+                self._write_meta(served_meta, meta)
+                logger.info("Kept %s %s as the served delivery", category, meta.get("file_id"))
+                return True
+        except Exception as e:
+            logger.error("Could not keep %s as the served delivery: %r", category, e)
+            self._cleanup(tmp_dir)
+            return False
+
+    def served_file_id(self, api_key_hash: str, category: str) -> Optional[str]:
+        """The store id of the delivery in the served slot, from its meta alone, or None."""
+        try:
+            with open(self._meta_path(api_key_hash, category, self.SERVED)) as f:
+                return json.load(f).get("file_id")
+        except (OSError, ValueError):
+            return None
+
+    def drop_served(self, api_key_hash: str, category: str) -> None:
+        """Remove the served slot of a kind (nothing of it is served any more)."""
+        try:
+            with filelock.FileLock(self._lock_path(api_key_hash, category), timeout=30):
+                self._cleanup(self._meta_path(api_key_hash, category, self.SERVED),
+                              self._value_dir(api_key_hash, category, self.SERVED))
+        except Exception as e:
+            logger.error("Could not remove the served %s: %r", category, e)
 
     def staging_dir(self, api_key_hash: str, category: str) -> Path:
         """S6b-2 (#208): a same-filesystem staging dir the wire assembler writes into, so

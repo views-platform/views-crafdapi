@@ -3,6 +3,14 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## 2026-12-14 (release 0.12.0): the last good forecast survives a restart
+
+- **A forecast that fails the checks no longer interrupts service at a restart.** The forecast
+  served before stays served, also after the service restarts.
+- **A forecast that starts a month late is recognised from the recorded deaths themselves,** not
+  only from dates, so a late update of the source data cannot let it through.
+- Nothing changes in the files, columns or addresses.
+
 ## 2026-12-13 (release 0.11.0): each delivery is checked before it is served
 
 - **A delivery is served only after it passes the input gate** (ADR-047): its name and months, that

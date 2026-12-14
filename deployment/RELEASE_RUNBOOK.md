@@ -360,18 +360,27 @@ found in its `gate` section, and the service log has one line per finding (`gate
      check may be switched off only with a reason: `disabled = "why"`.
 3. A refused delivery is judged again within the hour, or at once when a new one is delivered.
 
-**Do not restart the service while a delivery is refused, unless you mean to.** The refused
-delivery has already replaced the one served before in the disk cache. After a restart (a release,
-a reboot) nothing good is on disk, the newest delivery is refused again, and every data request
-answers 503 until a correct delivery arrives. To serve the delivery before again, withdraw the
-refused one by its manifest id (in the log line `loader: store listing: newest forecast manifest
-<id>`):
+**A restart while a delivery is refused** serves the delivery served before (ADR-048). The disk
+cache keeps it in its own slot, named `..._served_...`, until a delivery passes the gate. After a
+restart the log says `loader: the newest delivery is refused; serving the delivery kept as served`,
+and `/health` stays degraded, naming the refused run. Deleting the served slot is safe, but then a
+restart while a delivery is refused serves nothing until a correct delivery arrives.
+
+**The first install of v0.12.0 or later, while a delivery is refused,** is such a restart without
+a served slot: the slot is made only when a delivery is handed over by the new code. Withdraw the
+refused delivery first (below), or expect 503 until a correct delivery arrives.
+
+While a delivery is refused, the disk holds two deliveries of each kind (about 29 GB each for a
+forecast at 1,024 draws, estimated). Check the free space before a release with `df -h /home`.
+
+To withdraw a delivery you do not want served for another reason, add its manifest id (in the log
+line `loader: store listing: newest forecast manifest <id>`) to the server's settings file, then
+restart:
 ```bash
 echo 'APPWRITE_CRAFD_QUARANTINED_FILE_IDS=<id>' | sudo tee -a /home/views-crafdapi-deploy/.env.crafdapi
 sudo systemctl restart views-crafdapi
 ```
-The service then selects the delivery before, downloads it again (several minutes) and judges it.
-Remove the line once a correct delivery is served. Automatic recovery: issue #407.
+Remove the line once a correct delivery is served.
 
 The gate keeps a small record of the newest three deliveries it served, in `cache/gate/` beside the
 disk cache, to compare the next delivery with. They can be deleted; the next delivery is then
