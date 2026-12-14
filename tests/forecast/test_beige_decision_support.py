@@ -26,7 +26,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_fao_df, start_loader
+from tests.conftest import make_fao_df, start_loader, store_stand_in
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.forecast.serialize import schema
 from views_crafdapi.managers.api import CrafdApiManager
@@ -64,7 +64,7 @@ def beige_client(tmp_path):
     mgr._dataframe_cache[h] = {"historical": dict(entry), "forecast": dict(entry)}
 
     mgr._validate_api_key = MagicMock(return_value=MagicMock())
-    pm = MagicMock()
+    pm = store_stand_in()
     pm.get_latest_manifest.return_value = {"fileId": "f", "filename": "m.json",
         "type": "sampled_forecast_manifest", "category": "forecast", "name": "un_crafd"}
     mgr.app.dependency_overrides[mgr._get_prediction_manager] = lambda: pm

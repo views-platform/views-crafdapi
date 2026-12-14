@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_fao_df, start_loader
+from tests.conftest import make_fao_df, start_loader, store_stand_in
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.forecast.serialize import schema
 from views_crafdapi.forecast.serialize.json_contract import to_consumer_columns
@@ -69,7 +69,7 @@ def client(tmp_path):
              "dataset": dataset, "source_kind": "wire"}
     mgr._dataframe_cache[h] = {"forecast": dict(entry), "historical": dict(entry)}
     mgr._validate_api_key = MagicMock(return_value=MagicMock())
-    pm = MagicMock()
+    pm = store_stand_in()
     pm.get_latest_manifest.return_value = {"fileId": "f", "filename": "m.json",
         "type": "sampled_forecast_manifest", "category": "forecast", "name": "un_crafd"}
     mgr.app.dependency_overrides[mgr._get_prediction_manager] = lambda: pm

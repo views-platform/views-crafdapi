@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
 
-from tests.conftest import make_fao_df, start_loader
+from tests.conftest import make_fao_df, start_loader, store_stand_in
 from views_crafdapi.managers.api import CrafdApiManager
 from views_crafdapi.managers.appwrite import OperationResult
 from views_crafdapi.data.handlers import ForecastDataset
@@ -71,7 +71,7 @@ def app_client(tmp_path):
     mgr._validate_api_key = MagicMock(return_value=mock_appwrite)
 
     # Override dependencies so they don't hit real Appwrite
-    mock_pm = MagicMock()
+    mock_pm = store_stand_in()
     # S1 (#264): the current manifest identifies the warm forecast entry (fileId "file_002"), so the
     # warm-cache identity check passes and the forecast serves without a wire re-ingest.
     mock_pm.get_latest_manifest.return_value = {

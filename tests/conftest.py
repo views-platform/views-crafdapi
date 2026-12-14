@@ -113,3 +113,15 @@ def gate_off():
     from views_crafdapi.gate.checks import ALL_CHECKS
     return Settings({check.__name__: {"disabled": "a test's stand-in delivery, not a real one"}
                      for check in ALL_CHECKS})
+
+
+def store_stand_in():
+    """A stand-in for the Appwrite store that accepts only what the real class has: a call to a
+    method `PredictionStoreManager` does not have, or with arguments it would not take, fails the
+    test. A bare `MagicMock` accepts anything, so a renamed store method left every test green
+    while production would have failed on every load (#434)."""
+    from unittest.mock import create_autospec
+
+    from views_crafdapi.managers.prediction import PredictionStoreManager
+
+    return create_autospec(PredictionStoreManager, instance=True)
