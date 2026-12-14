@@ -6,7 +6,8 @@ table. Target unit ids must be integers (the leaf's `SpatioTemporalIndex.unit` i
 array); string level codes (e.g. `country_iso_a3`) are factorized to a stable integer space,
 and the original codes are returned so the caller can re-attach human-readable labels.
 
-Extracted/new in Phase 3 of #87 / #90.
+Extracted/new in Phase 3 of #87 / #90. Moved into the tests on 2026-12-14: the service never used it;
+the cross-level tests below use it as their reference mapping.
 """
 
 import numpy as np

@@ -8,7 +8,7 @@ from views_frames import SpatialLevel
 
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.forecast.aggregate.cross_level import aggregate_via_leaf, elementwise_sum
-from views_crafdapi.forecast.geography.level_mapping import build_cell_to_unit_mapping
+from tests.forecast._level_mapping import build_cell_to_unit_mapping
 from views_crafdapi.forecast.geography.metadata_table import (
     LEVELS,
     resolve_level_cells,

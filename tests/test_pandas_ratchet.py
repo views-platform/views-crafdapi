@@ -50,7 +50,6 @@ _ALLOWED = frozenset({
     "forecast/serialize/outcome_table.py",  # #204/#206: the served table per outcome and level (serialize seam)
     "forecast/serialize/summary_checks.py",  # #204: checks a served table before it leaves (serialize seam)
     # forecast GEOGRAPHY (inherently scalar/tabular metadata table)
-    "forecast/geography/level_mapping.py",
     "forecast/geography/metadata_table.py",
 })
 

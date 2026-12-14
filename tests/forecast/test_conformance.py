@@ -15,7 +15,7 @@ from views_crafdapi.forecast.conformance import (
     assert_cross_level_law,
     assert_frame,
 )
-from views_crafdapi.forecast.geography.level_mapping import build_cell_to_unit_mapping
+from tests.forecast._level_mapping import build_cell_to_unit_mapping
 
 pytestmark = pytest.mark.layer2_data
 
