@@ -63,7 +63,7 @@ def _month_after(month: str) -> str:
 def check_months(table: pd.DataFrame, made_in: str) -> str:
     """Forecast months (from `made_in`, ``2026-07``) have no gaps; recorded months, if any, end
     the month before. (That the forecast starts at `made_in` is not checked: the API derives the
-    `X-Forecast-Made-In` header from the forecast's own first month, so it could not fail.) A
+    `X-Forecast-First-Month` header from the forecast's own first month, so it could not fail.) A
     history that stops two or more months before the forecast fails on purpose: partners would
     see a gap of months with neither recorded nor forecast deaths."""
     months = sorted(table["month"].astype(str).unique())
@@ -346,5 +346,5 @@ def check_files_agree(files: Mapping[tuple, Mapping[str, Any]]) -> str:
         if len(set(counts.values())) != 1:
             raise DataCheckError(f"the {level} files have different numbers of places: {dict(sorted(counts.items()))}")
     first, last, n = next(iter(months.values()))
-    return (f"all {len(files)} files: forecast made in {next(iter(made_in.values()))}, "
+    return (f"all {len(files)} files: forecast starting {next(iter(made_in.values()))}, "
             f"months {first} to {last} ({n}), the same places per level")

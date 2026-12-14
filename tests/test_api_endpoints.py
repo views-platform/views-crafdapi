@@ -793,7 +793,7 @@ class TestBulkRoute:
         forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
         history, _ = self._read(client, "/bulk/history/admin1/sb")
         assert forecast.headers["X-Forecast-Run"] == "chrome_box_forecasting_20261201_044415"
-        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert forecast.headers["X-Forecast-First-Month"] == month_id_to_date(first)
         assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 1)
         assert "X-Forecast-Run" not in history.headers and "X-History-Last-Month" not in forecast.headers
 
@@ -801,7 +801,7 @@ class TestBulkRoute:
         client, mgr, _ = app_client
         _serve(mgr, provenance=None)
         resp, _ = self._read(client, "/bulk/forecast/admin1/sb")
-        assert "X-Forecast-Run" not in resp.headers and "X-Forecast-Made-In" in resp.headers
+        assert "X-Forecast-Run" not in resp.headers and "X-Forecast-First-Month" in resp.headers
 
     @pytest.mark.parametrize("path,named", [
         ("/bulk/both/admin1/sb", "Kinds: forecast, history"),
@@ -929,7 +929,7 @@ class TestBulkRoute:
         _serve(mgr, history=older)
         forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
         history, _ = self._read(client, "/bulk/history/admin1/sb")
-        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert forecast.headers["X-Forecast-First-Month"] == month_id_to_date(first)
         assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 2)
 
     def test_a_history_without_the_outcome_is_404_naming_what_it_holds(self, app_client):
@@ -1416,12 +1416,12 @@ class TestTheMonthTheForecastWasMadeIn:
     def test_a_slice_names_it(self, app_client):
         client, _, _ = app_client
         body = client.get("/slice/admin1/sb", params={"months": "2030-01"}, headers=HEADERS).json()
-        assert body["forecast_made_in"] == "2029-12"
+        assert body["forecast_first_month"] == "2029-12"
 
     def test_a_bulk_file_names_it_in_a_header(self, app_client):
         client, _, _ = app_client
         resp = client.get("/bulk/forecast/admin1/sb", headers=HEADERS)
-        assert resp.headers["X-Forecast-Made-In"] == "2029-12"
+        assert resp.headers["X-Forecast-First-Month"] == "2029-12"
 
 
 class TestHealthSaysWhatIsLoaded:

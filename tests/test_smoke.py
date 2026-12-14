@@ -276,7 +276,7 @@ def _bulk_response(table, made_in="2026-07", last_month=None):
     import io
     buf = io.BytesIO()
     table.to_parquet(buf)
-    headers = {"X-History-Last-Month": last_month} if last_month else {"X-Forecast-Made-In": made_in}
+    headers = {"X-History-Last-Month": last_month} if last_month else {"X-Forecast-First-Month": made_in}
     r = SimpleNamespace(status_code=200, content=buf.getvalue(), headers=headers)
     r.raise_for_status = lambda: None
     r.iter_content = lambda chunk_size: [r.content]
@@ -447,7 +447,7 @@ def test_a_bulk_download_retries_once_after_a_dropped_connection(monkeypatch):
     monkeypatch.setattr(smoke.requests, "get", get)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     table, headers = smoke._read_bulk("http://x", "key", "forecast", "country", 10.0)
-    assert len(calls) == 2 and headers["X-Forecast-Made-In"] == "2026-07" and len(table) == 2
+    assert len(calls) == 2 and headers["X-Forecast-First-Month"] == "2026-07" and len(table) == 2
 
 
 def test_a_bulk_download_retries_once_after_a_502(monkeypatch):
@@ -461,5 +461,5 @@ def test_a_bulk_download_retries_once_after_a_502(monkeypatch):
     monkeypatch.setattr(smoke.requests, "get", get)
     monkeypatch.setattr(smoke.time, "sleep", lambda s: None)
     table, headers = smoke._read_bulk("http://x", "key", "forecast", "country", 10.0)
-    assert calls.count("closed") == 1 and headers["X-Forecast-Made-In"] == "2026-07" and len(table) == 2
+    assert calls.count("closed") == 1 and headers["X-Forecast-First-Month"] == "2026-07" and len(table) == 2
     assert calls[0] == "http://x/bulk/forecast/country/sb"
