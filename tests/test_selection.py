@@ -23,6 +23,7 @@ from views_crafdapi.managers.dataset_service import (
 )
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
 from views_crafdapi.managers.prediction import SHARD_ARTIFACT_TYPE, SIDECAR_ARTIFACT_TYPE
+from tests.conftest import store_stand_in
 
 pytestmark = pytest.mark.layer4_infra
 
@@ -104,7 +105,7 @@ def _empty_cache():
 
 
 def _wire_manager(run):
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = run.manifest_doc
 
     def resolve(names, artifact_type):
@@ -141,7 +142,7 @@ def test_malformed_manifest_returns_Refused():
 
 
 def test_manifest_lookup_error_returns_Refused():
-    mgr = MagicMock()
+    mgr = store_stand_in()
     from views_crafdapi.managers.prediction import MetadataLookupError
 
     mgr.get_latest_manifest.side_effect = MetadataLookupError("appwrite down", status=503)
@@ -152,7 +153,7 @@ def test_manifest_lookup_error_returns_Refused():
 
 
 def test_ingest_failure_returns_Refused():
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.download_prediction.side_effect = RuntimeError("boom")
     out = _service()._load_wire_run(
         mgr, HASH, "forecast", _empty_cache(), time.time(), manifest_doc={"fileId": "mani_1"}
@@ -193,7 +194,7 @@ def test_artifact_lookup_failure_is_refused_as_artifact_lookup_error():
 def test_a_non_store_error_in_the_cold_manifest_refetch_propagates():
     """#160 guard audit: only a store failure is a lookup blip. A config error or a bug in the
     cold path's own manifest refetch is not turned into `Refused("manifest_lookup_error")`."""
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.side_effect = RuntimeError("metadata collection is not configured")
     with pytest.raises(RuntimeError):
         _service()._load_wire_run(

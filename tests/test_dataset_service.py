@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from tests.conftest import make_fao_df
+from tests.conftest import make_fao_df, store_stand_in
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.managers.dataset_service import DatasetService
 
@@ -39,7 +39,7 @@ def _service(*, dataframe_cache=None, file_cache=None, disk_cache=None, historic
 
 
 def _mock_manager(file_bytes, *, has_forecast=True):
-    mgr = MagicMock()
+    mgr = store_stand_in()
     if not has_forecast:
         mgr.get_latest_provenance.return_value = None
         return mgr
@@ -60,7 +60,7 @@ class TestCacheTiers:
         ds = ForecastDataset(make_fao_df())
         cache = {HASH: {"historical": {"data": ds.dataframe, "file_id": "f", "timestamp": time.time(), "dataset": ds}}}
         svc = _service(dataframe_cache=cache)
-        mgr = MagicMock()
+        mgr = store_stand_in()
         mgr.get_latest_file_id.return_value = "f"  # C-172: cached entry IS still the newest historical
         out = svc.get_latest_dataframe(mgr, "key", "historical")
         mgr.get_latest_provenance.assert_not_called()
@@ -73,7 +73,7 @@ class TestCacheTiers:
         disk.read.return_value = {"dataset": ds, "file_id": "f", "timestamp": time.time()}
         disk.check_file_id.return_value = True  # C-172: cached entry IS still the newest historical
         svc = _service(disk_cache=disk)
-        mgr = MagicMock()
+        mgr = store_stand_in()
         mgr.get_latest_file_id.return_value = "f"
         out = svc.get_latest_dataframe(mgr, "key", "historical")
         mgr.download_prediction.assert_not_called()
@@ -135,7 +135,7 @@ class TestErrors:
 
     def test_empty_download_raises_500(self):
         svc = _service()
-        mgr = MagicMock()
+        mgr = store_stand_in()
         mgr.get_latest_provenance.return_value = MagicMock(
             file_id="f", source="s", methodology_version="v", file_hash="h",
             created_at="c", filename="n",
@@ -161,7 +161,7 @@ def test_historical_lookup_outage_cold_is_503_not_404():
     from views_crafdapi.managers.prediction import MetadataLookupError
 
     svc = _service(dataframe_cache={})
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_file_id.side_effect = MetadataLookupError("search failed", status=503)
     mgr.get_latest_provenance.side_effect = MetadataLookupError("search failed", status=503)
 
@@ -178,7 +178,7 @@ def test_a_failed_historical_download_says_why_without_the_stores_words(status, 
     from views_crafdapi.managers.appwrite import OperationResult
 
     svc = _service(dataframe_cache={})
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_file_id.return_value = "hist_1"
     mgr.get_latest_provenance.return_value = MagicMock(file_id="hist_1", source="x")
     mgr.download_prediction.return_value = OperationResult(
@@ -195,7 +195,7 @@ def test_the_historical_provenance_lookup_refuses_on_its_own():
     from views_crafdapi.managers.prediction import MetadataLookupError
 
     svc = _service(dataframe_cache={})
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_file_id.return_value = "hist_1"
     mgr.get_latest_provenance.side_effect = MetadataLookupError("no", status=401)
     with pytest.raises(HTTPException) as e:
@@ -210,7 +210,7 @@ def test_a_non_store_error_in_the_historical_lookup_is_not_served_around():
     cache = {HASH: {"historical": {"data": ds.dataframe, "file_id": "f", "timestamp": time.time(),
                                    "dataset": ds}}}
     svc = _service(dataframe_cache=cache)
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_file_id.side_effect = RuntimeError("metadata collection is not configured")
     with pytest.raises(RuntimeError):
         svc.get_latest_dataframe(mgr, "key", "historical")
@@ -219,7 +219,7 @@ def test_a_non_store_error_in_the_historical_lookup_is_not_served_around():
 def test_a_non_store_error_in_the_historical_provenance_lookup_is_not_a_503():
     """Same rule at the provenance lookup: a config error is not "metadata store unavailable"."""
     svc = _service(dataframe_cache={})
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_file_id.return_value = "hist_1"
     mgr.get_latest_provenance.side_effect = RuntimeError("metadata collection is not configured")
     with pytest.raises(RuntimeError):

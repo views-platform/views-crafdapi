@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from tests.conftest import make_fao_df
+from tests.conftest import make_fao_df, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from views_crafdapi.managers.dataset_service import DatasetService
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
@@ -41,7 +41,7 @@ def _service(cache_dir=None):
 
 def _wire_manager(run):
     """A store manager returning the run's manifest/shard/sidecar docs + bytes."""
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = run.manifest_doc
 
     def resolve(names, artifact_type):
@@ -106,7 +106,7 @@ def test_forecast_no_manifest_fails_visible_but_historical_still_legacy():
     df.to_parquet(buf)
 
     svc = _service()
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = None  # no manifested run
     prov = MagicMock(
         file_id="legacy_1", source="datafactory", methodology_version="v1",
@@ -135,7 +135,7 @@ def test_a_history_downloaded_directly_carries_its_store_file_id():
     buf = io.BytesIO()
     df.to_parquet(buf)
     svc = _service()
-    mgr = MagicMock()
+    mgr = store_stand_in()
     prov = MagicMock(file_id="legacy_1", source="datafactory", methodology_version="v1",
                      file_hash="h", created_at="2026", filename="legacy.parquet")
     prov.to_dict.return_value = {"file_id": "legacy_1", "source": "datafactory"}
@@ -153,7 +153,7 @@ def _legacy_manager_with_manifest(run, *, manifest_bytes=None):
     df = make_fao_df()
     buf = io.BytesIO()
     df.to_parquet(buf)
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = run.manifest_doc
 
     manifest = dict(run.manifest)
@@ -186,7 +186,7 @@ def _legacy_manager_with_manifest(run, *, manifest_bytes=None):
 
 def _multi_wire_manager(mrun):
     """A store manager serving a full multi-(target,month) run's manifest/shards/sidecar."""
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = mrun.manifest_doc
     name_to_id = {d["filename"]: d["fileId"] for d in mrun.shard_docs}
 
@@ -319,7 +319,7 @@ def test_historical_never_takes_the_wire_path():
     df.to_parquet(buf)
 
     svc = _service()
-    mgr = MagicMock()
+    mgr = store_stand_in()
     prov = MagicMock(
         file_id="h1", source="s", methodology_version="v1", file_hash="h",
         created_at="2026", filename="h.parquet",
@@ -347,8 +347,7 @@ def _rekey_manager(runs_by_fileid, *, with_legacy=False):
     from tests.conftest import make_fao_df
 
     state = {"current": None, "created_at": _recent()}
-    mgr = MagicMock()
-
+    mgr = store_stand_in()
     def latest_manifest():
         cur = state["current"]
         if cur == "RAISE":
@@ -778,7 +777,7 @@ def test_force_refresh_unservable_run_fails_visible(monkeypatch):
 def _manager_for(run, *, manifest_id):
     """Like `_wire_manager` but with an explicit manifest fileId, so a SECOND run in the same
     test resolves its own bytes instead of colliding with the first."""
-    mgr = MagicMock()
+    mgr = store_stand_in()
     doc = dict(run.manifest_doc)
     doc["fileId"] = manifest_id
     mgr.get_latest_manifest.return_value = doc
@@ -935,7 +934,7 @@ def test_a_download_logs_its_size(caplog):
     import logging
 
     svc = _service()
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.download_prediction.return_value = MagicMock(success=True, data={"file_bytes": b"x" * 42})
     with caplog.at_level(logging.INFO, logger="views_crafdapi.managers.dataset_service"):
         svc._download_file_bytes(mgr, "file_9", 0.0)

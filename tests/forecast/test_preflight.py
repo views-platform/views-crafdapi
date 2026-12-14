@@ -39,6 +39,7 @@ from views_crafdapi.preflight import (
 )
 
 from ._wire_fixtures import make_wire_run
+from tests.conftest import store_stand_in
 
 # layer4_infra, not layer5_audit: TESTING.md says pick the layer by what the test *proves*.
 # This proves a deployment/diagnostic tool behaves correctly — infrastructure.
@@ -431,7 +432,7 @@ class TestRunManifestDiscovery:
 def _wire_manager(run, manifest: dict):
     """A store manager over a staged run's bytes — the harness `tests/test_selection.py` uses
     to drive the real `_load_wire_run`."""
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = {"fileId": "mani_1", "$createdAt": "2026-08-01T00:00:00Z"}
     mgr.resolve_artifact_file_ids.side_effect = lambda names, t: {
         n: f"art_{n}" for n in names

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.conftest import gate_off, make_fao_df
+from tests.conftest import gate_off, make_fao_df, store_stand_in
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.managers.bulk_files import BulkFiles
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
@@ -67,7 +67,7 @@ class _Service:
 
 
 def _store(forecast_id="fc1", history_id="h1"):
-    store = MagicMock()
+    store = store_stand_in()
     store.get_latest_manifest.return_value = {"fileId": forecast_id}
     store.get_latest_file_id.return_value = history_id
     return store

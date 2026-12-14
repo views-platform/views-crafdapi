@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 
-from tests.conftest import make_fao_df
+from tests.conftest import make_fao_df, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from tests.test_dataset_service_fallback import _iso
 from views_crafdapi.data.handlers import ForecastDataset
@@ -67,7 +67,7 @@ def _store(runs: dict):
         files[f"mani_{label}"] = json.dumps(run.manifest).encode()
         files[f"shard_{label}"] = run.shard_bytes
         files[f"side_{label}"] = run.sidecar_bytes
-    store = MagicMock()
+    store = store_stand_in()
     store.get_latest_manifest.side_effect = lambda: {
         "filename": f"{runs[state['newest']].run_id}__manifest.json", "type": "sampled_forecast_manifest",
         "category": "forecast", "name": "un_crafd", "$createdAt": _iso(5), "fileId": f"mani_{state['newest']}"}

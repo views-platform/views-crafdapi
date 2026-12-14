@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from tests.conftest import make_fao_df
+from tests.conftest import make_fao_df, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from tests.test_dataset_service_wire import HASH, _service
 from views_crafdapi.managers.prediction import SHARD_ARTIFACT_TYPE, SIDECAR_ARTIFACT_TYPE
@@ -50,8 +50,7 @@ def _good_then_bad_manager(run, *, created_at):
     buf = io.BytesIO()
     legacy_df.to_parquet(buf)
 
-    mgr = MagicMock()
-
+    mgr = store_stand_in()
     def latest_manifest():
         return {"good": good_doc, "bad": bad_doc, "none": None}[state["phase"]]
 
@@ -279,8 +278,7 @@ def _runs_manager(runs, *, created_at):
     (``"bad"``: wrong shard hash). Each run keeps its own file ids, so two workers sharing one disk
     slot can be told apart by which run they serve."""
     state = {"phase": next(iter(runs))}
-    mgr = MagicMock()
-
+    mgr = store_stand_in()
     def doc(key):
         return {"filename": f"{key}__manifest.json", "type": "sampled_forecast_manifest",
                 "category": "forecast", "name": "un_crafd", "$createdAt": created_at,
