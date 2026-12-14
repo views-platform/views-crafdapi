@@ -405,6 +405,40 @@ def forecast_starts_after_the_last_complete_month(delivery, limits) -> list[str]
     return []
 
 
+@serves(6, part="both")
+def forecast_starts_after_the_last_complete_recorded_month(delivery, limits) -> list[str]:
+    """The forecast does not start right after a month of recorded deaths that holds only stray
+    early events, judged by the data itself, not by any date (#415). This is the shift of #383:
+    the newest recorded month, the one before the forecast's first, is incomplete, so the forecast
+    starts one month late.
+
+    The newest month is incomplete when its cells with any deaths, all types together, are below a
+    share of the median of the 12 months before it (docs/data_sources/recorded_deaths_ucdp.md).
+    Judged only when the newest recorded month is the month before the forecast's first:
+    - recorded deaths that end earlier only lag, and are the history's problem
+      (recorded_months_reach_the_forecast), so the forecast is served without them (ADR-046 §5);
+    - recorded deaths that reach the forecast's first month or later serve no stray month as
+      recorded; a forecast starting early is the date checks' warning, because a run made just
+      before UCDP's update, with recorded deaths gathered just after, rightly starts there."""
+    h, f = delivery.history, delivery.forecast
+    if h is None or h.rows.months.size == 0 or f.rows.months.size == 0:
+        return []
+    newest, first = int(h.rows.months.max()), int(f.rows.months.min())
+    if newest != first - 1:
+        return []
+    present = set(h.rows.months.tolist())
+    before = [h.cells_with_deaths(m) for m in range(newest - 12, newest) if m in present]
+    if len(before) < 12:
+        return []          # too short a history to say what is usual
+    usual = float(np.median(before))
+    found = h.cells_with_deaths(newest)
+    if found < limits["least_share_of_the_years_median"] * usual:
+        return [f"the forecast starts in month {first}, but month {newest} has {found} cells with deaths "
+                f"against a median of {usual:g} in the year before: it holds only stray events, so month "
+                f"{newest - 1} is the last complete one and the forecast must start in month {newest}"]
+    return []
+
+
 # --- 7. The parts agree -------------------------------------------------------------------------
 
 @serves(7)
@@ -452,8 +486,9 @@ def same_cells_in_both(delivery, limits) -> list[str]:
 def recorded_months_reach_the_forecast(delivery, limits) -> list[str]:
     """X3: the recorded deaths reach at least the month before the forecast starts, so no month has
     neither recorded nor forecast deaths. (Months from the forecast's first on are not served as
-    recorded.) About the history: a forecast that starts too late is judged by its own date (F17,
-    X1), so a gap here means the recorded deaths lag, and the forecast is served without them."""
+    recorded.) About the history: a gap here means the recorded deaths lag, and the forecast is
+    served without them. A forecast that starts one month late, after a stray month, is refused by
+    forecast_starts_after_the_last_complete_recorded_month; a longer gap is judged here only."""
     if delivery.history is None or delivery.forecast.rows.months.size == 0 or delivery.history.rows.months.size == 0:
         return []
     first, newest = int(delivery.forecast.rows.months.min()), int(delivery.history.rows.months.max())
@@ -655,6 +690,7 @@ ALL_CHECKS: list[Callable] = [
     places_are_the_same_every_month,
     same_cells_in_both,
     recorded_months_reach_the_forecast,
+    forecast_starts_after_the_last_complete_recorded_month,
     run_is_newer_than_the_one_served,
     months_moved_on_by_one,
     world_total_changed_little,

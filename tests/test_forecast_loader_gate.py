@@ -172,11 +172,13 @@ def test_a_gate_that_cannot_read_the_delivery_is_a_failed_load(tmp_path, monkeyp
 
 
 def test_the_shipped_settings_refuse_the_stand_in_delivery(tmp_path):
-    """The real settings, end to end: a few cells and a run from the wrong month are not served."""
+    """The real settings, end to end: a few cells are not served. The run's wrong month is a warning
+    since #415: the data check of the newest recorded month refuses a late start."""
     loader, _, _ = _gated(tmp_path, Settings.from_file(), run_id=WRONG_RUN)
     assert loader.refresh() is False
-    checks = {f.check for f in loader.gate_report().errors}
-    assert {"first_month_follows_the_20th_rule", "every_month_has_every_cell"} <= checks
+    report = loader.gate_report()
+    assert "every_month_has_every_cell" in {f.check for f in report.errors}
+    assert "first_month_follows_the_20th_rule" in {f.check for f in report.warnings}
 
 
 def test_a_new_forecast_with_refused_recorded_deaths_is_served_without_them(tmp_path):
