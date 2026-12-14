@@ -18,8 +18,8 @@ _DROPPED = (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
 
 
 # Where a bulk file came from (ADR-046 §1). Each kind of file must carry its own.
-_SOURCE_HEADERS = ("X-Forecast-Run", "X-Forecast-Made-In", "X-History-Last-Month")
-_REQUIRED_HEADER = {"forecast": "X-Forecast-Made-In", "history": "X-History-Last-Month"}
+_SOURCE_HEADERS = ("X-Forecast-Run", "X-Forecast-First-Month", "X-History-Last-Month")
+_REQUIRED_HEADER = {"forecast": "X-Forecast-First-Month", "history": "X-History-Last-Month"}
 
 
 class CrafdApiClient:
@@ -112,7 +112,7 @@ class CrafdApiClient:
         """Save one bulk file (``GET /bulk/{kind}/{level}/{outcome}``) at ``path`` and return
         where it came from, as the file's headers:
 
-        - ``kind="forecast"``: the forecast months. ``{"X-Forecast-Made-In": "2026-11",
+        - ``kind="forecast"``: the forecast months. ``{"X-Forecast-First-Month": "2026-11",
           "X-Forecast-Run": "..."}`` (the run only when the service knows it).
         - ``kind="history"``: the recorded months. ``{"X-History-Last-Month": "2026-10"}``.
 

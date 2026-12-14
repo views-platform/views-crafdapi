@@ -134,7 +134,7 @@ value, and no long token appears in any stored output.
 
 A forecast covers a window of months that advances with every delivery. `01` and `02` hard-code no
 month: they read the forecast and recorded months from the data (forecast months
-from the month in the `X-Forecast-Made-In` header on, recorded months before it),
+from the month in the `X-Forecast-First-Month` header on, recorded months before it),
 so they keep working after a new delivery.
 
 ## Access, updates & citation

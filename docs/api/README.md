@@ -35,7 +35,7 @@ In the examples, `$CRAFD_KEY` stands for your key.
 ## What you get
 
 **One forecast: the latest.** A new forecast arrives once a month and replaces the previous one.
-Every answer says which month the forecast was made in. If a new forecast is late, you keep getting
+Every answer says the forecast's first month. If a new forecast is late, you keep getting
 the last good one.
 
 **Outcomes.** Each forecast covers several outcomes. Today these are three types of conflict
@@ -138,11 +138,11 @@ month, because the recorded deaths end the month before the forecast starts.
 
 | Header | On | Example | Meaning |
 |---|---|---|---|
-| `X-Forecast-Made-In` | forecast files | `2026-12` | The month the forecast was made in, which is its first month |
+| `X-Forecast-First-Month` | forecast files | `2026-12` | The first month the forecast covers |
 | `X-Forecast-Run` | forecast files | `chrome_box_forecasting_20261201_044415` | The forecast's own name, when the service knows it |
 | `X-History-Last-Month` | recorded-deaths files | `2026-11` | The last month the file holds |
 
-Normally `X-History-Last-Month` is the month before `X-Forecast-Made-In`. If it is earlier, the
+Normally `X-History-Last-Month` is the month before `X-Forecast-First-Month`. If it is earlier, the
 recorded deaths are behind the forecast for now, and the months in between have neither.
 
 If the recorded deaths cannot be loaded for a while, the forecast files are still served, and the
@@ -168,8 +168,8 @@ GET /slice/{level}/{outcome}?places=...&months=...&columns=...
 
 Place names and the month are always included. Every row has a `month` column written the same
 way, `2027-01`, and VIEWS' own month number, `month_id`. Grid rows also give the cell's centre,
-`latitude` and `longitude`. The answer also says which month the forecast was made in, as
-`forecast_made_in` (for example `2026-07`).
+`latitude` and `longitude`. The answer also says the forecast's first month, as
+`forecast_first_month` (for example `2026-07`).
 
 Example: state-based violence in Sudan and South Sudan, for two months, only the chance of more
 than 25 deaths.

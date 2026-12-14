@@ -173,7 +173,7 @@ def check_data(base: str, key: str, expect_draws: Optional[int], timeout: float)
     the three levels."""
     try:
         country, headers = _read_bulk(base, key, "forecast", "country", timeout)
-        made_in = headers["X-Forecast-Made-In"]
+        made_in = headers["X-Forecast-First-Month"]
     except Exception as e:
         return [Result("data", False, f"country forecast file: {e!r}")]
 

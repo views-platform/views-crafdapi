@@ -3,6 +3,13 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## Unreleased: the forecast's first month has an accurate name
+
+- **Renamed:** the bulk-file header `X-Forecast-Made-In` is now `X-Forecast-First-Month`, and the
+  slice field `forecast_made_in` is now `forecast_first_month`. The value is unchanged: the first
+  month the forecast covers. The old name was wrong for a run made before the 20th of a month,
+  which starts in the month before. The Python client and the notebooks read the new name.
+
 ## 2026-12-14 (release 0.12.0): the last good forecast survives a restart
 
 - **A forecast that fails the checks no longer interrupts service at a restart.** The forecast

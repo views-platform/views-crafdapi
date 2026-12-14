@@ -141,21 +141,21 @@ def _retired_bulk_detail(level: str, outcome: str) -> str:
 
 
 def _bulk_headers(kind: str, served, forecast_ds, historical_ds) -> dict:
-    """Where a bulk file came from (ADR-046 §1): the forecast's run and the month it was made in,
+    """Where a bulk file came from (ADR-046 §1): the forecast's run and its first month,
     or the last recorded month a history file holds. A run without a known id has no run header."""
     if kind == "history":
         last = outcome_table.recorded_months(forecast_ds, historical_ds)[-1]
         return {"X-History-Last-Month": month_id_to_date(last)}
-    headers = {"X-Forecast-Made-In": _forecast_made_in(forecast_ds)}
+    headers = {"X-Forecast-First-Month": _forecast_first_month(forecast_ds)}
     run = (served.provenance or {}).get("run_id")
     if isinstance(run, str) and _SAFE_RUN_ID.fullmatch(run):
         headers["X-Forecast-Run"] = run
     return headers
 
 
-def _forecast_made_in(forecast_ds) -> str:
-    """The month the forecast was made in, written `2026-07`: its first month. The newest
-    recorded month is the month the forecast is made in, and the forecast starts there."""
+def _forecast_first_month(forecast_ds) -> str:
+    """The first month the forecast covers, written `2026-07` (ADR-044 §5): the month after the
+    last complete month of recorded deaths, not always the month the run was made in."""
     return month_id_to_date(outcome_table.forecast_months(forecast_ds)[0])
 
 
@@ -871,7 +871,7 @@ class CrafdApiManager:
                 rows = table.to_json(orient="records", double_precision=15)
                 body = (
                     f'{{"level": {json.dumps(level)}, "outcome": {json.dumps(outcome)}, '
-                    f'"forecast_made_in": {json.dumps(_forecast_made_in(forecast_ds))}, '
+                    f'"forecast_first_month": {json.dumps(_forecast_first_month(forecast_ds))}, '
                     f'"columns": {json.dumps(table.columns.tolist())}, "rows": {rows}}}'
                 )
                 return Response(content=body, media_type="application/json")

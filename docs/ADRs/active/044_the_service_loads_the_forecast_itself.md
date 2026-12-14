@@ -92,11 +92,13 @@ its message points here. The platform's shared test for keeping callers' cached 
 mode for this case ("uniform entitlement", storage contract §5.8, from version
 `appwrite-seam-v1.9.0`, which this repository pins), which cites the service specification.
 
-### 5. Every answer says which month the forecast was made in
+### 5. Every answer says the forecast's first month
 
-A slice carries `forecast_made_in` (for example `"2026-07"`); a bulk file carries the response
-header `X-Forecast-Made-In`. It is the forecast's first month: the newest recorded month is the
-month the forecast is made in, and the forecast starts there.
+A slice carries `forecast_first_month` (for example `"2026-07"`); a bulk file carries the response
+header `X-Forecast-First-Month`. It is the first month the forecast covers: the month after the last
+complete month of recorded deaths. That is not always the month the run was made in: a run made
+before UCDP's update of the 20th starts in the month before (amended 2026-12-14; until then the
+names were `forecast_made_in` and `X-Forecast-Made-In`).
 
 ## Reasons
 

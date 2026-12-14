@@ -58,7 +58,7 @@ def _run(tmp_path, change=None, made_in_of=None, expected_draws=None, missing=()
             history = table[recorded][[c for c in ("month", data_checks.PLACE_ID[level], f"{outcome}_actual")
                                        if c in table.columns]]
             forecast = table[~recorded].drop(columns=[f"{outcome}_actual"], errors="ignore")
-            for kind, part, header in (("forecast", forecast, {"X-Forecast-Made-In": made_in}),
+            for kind, part, header in (("forecast", forecast, {"X-Forecast-First-Month": made_in}),
                                        ("history", history, {"X-History-Last-Month": history["month"].max()}
                                         if len(history) else {})):
                 key = (level, outcome, kind)
