@@ -295,6 +295,7 @@ def _validate_appwrite_env() -> dict[str, str]:
 from views_crafdapi.forecast.serialize import outcome_table, schema  # noqa: E402
 from views_crafdapi.forecast.serialize.bulk_file import KINDS, write_bulk_file  # noqa: E402
 from views_crafdapi.managers.bulk_files import BulkFiles  # noqa: E402
+from views_crafdapi.managers import memory  # noqa: E402
 from views_crafdapi.managers.forecast_loader import ForecastLoader, check_minutes, read_server_key  # noqa: E402
 from views_crafdapi.gate import Settings  # noqa: E402
 from views_crafdapi.gate.measurements import MeasurementStore  # noqa: E402
@@ -607,6 +608,18 @@ class CrafdApiManager:
                 )
         
         return self._manager_cache[api_key_hash]["prediction"]
+
+    def _memory_now(self) -> dict:
+        """`own_mb` now, `own_peak_mb` (the highest since start: sampled about once a second
+        during loads, and at each /health) and `limit_mb`, each None where the system does not
+        say. Never raises."""
+        try:
+            now = memory.read()
+        except Exception:
+            now = {"own_mb": None, "limit_mb": None}
+        self._loader.note_own_memory(now.get("own_mb"))
+        return {"own_mb": now.get("own_mb"), "own_peak_mb": self._loader.own_memory_peak_mb(),
+                "limit_mb": now.get("limit_mb")}
 
     def _make_loader(self, server_key: Optional[str]) -> ForecastLoader:
         """The loader (ADR-044), built the same way by `__init__` and `from_config`."""
@@ -1000,6 +1013,9 @@ class CrafdApiManager:
                 served_run = (loaded.provenance or {}).get("run_id") if loaded else None
                 if served_run:
                     health["served_run"] = served_run
+                # The program's own memory, apart from the file copies systemd counts with it
+                # (#177). Reported, not judged: nothing here degrades.
+                health["memory"] = self._memory_now()
                 # The input gate (ADR-047): what it found in the last delivery it judged. An error
                 # means that delivery was refused, whole or its history: the monitor must alarm.
                 # Warnings are shown, and do not alarm.

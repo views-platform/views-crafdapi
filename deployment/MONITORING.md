@@ -139,6 +139,9 @@ same day delivered a "new incident" and a "resolved" email to the alerts mailbox
     `forecast_loading` is present instead.
   - `forecast_serving_state` with `degraded`: the newest delivery was refused and the last good one
     is served (ADR-033); the log names the reason.
+  - `memory` is reported and never degrades `/health`: `own_mb` is the program's own memory,
+    `own_peak_mb` its highest since the start (sampled each second during loads), `limit_mb` the
+    service's limit. See `RELEASE_RUNBOOK.md` section 1.
   - `gate.errors` not empty: the input gate refused the last delivery it judged (ADR-047). Each
     error names its check, the part it is about, and what it found. An error about the forecast,
     or both parts: that delivery is not served, and the one before stays (before the first
