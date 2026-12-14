@@ -268,6 +268,23 @@ def test_the_handed_over_data_is_read_freshly_from_disk(tmp_path):
     assert served is not service.forecast and served.source_file_id == "fc1"
 
 
+@pytest.mark.parametrize("part", ["forecast", "history"])
+def test_the_handed_over_data_shares_nothing_with_what_was_loaded(tmp_path, part):
+    """A different object is not enough: a copy of a dataset shares its draws and may share its
+    pandas index, and an index built in two threads at once gave wrong answers (#224). What the
+    routes get must share no buffer and no index with what the loader thread loaded."""
+    import numpy as np
+
+    loader, service, _, _ = _loader(tmp_path)
+    loader.refresh()
+    served, loaded = getattr(loader.served(), part), getattr(service, part)
+    assert served is not loaded
+    for target in loaded.targets:
+        assert not np.shares_memory(served._sample_array(target), loaded._sample_array(target)), target
+    assert served.dataframe.index is not loaded.dataframe.index
+    assert served.geo_metadata.index is not loaded.geo_metadata.index
+
+
 def test_without_a_matching_disk_slot_a_later_hand_over_is_refused(tmp_path):
     """After the first load the loaded object may share its index with what the routes read, so
     it is never handed over; the data already served stays."""

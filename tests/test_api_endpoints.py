@@ -1211,6 +1211,25 @@ class TestARevokedKeyIsRefusedOnItsNextRequest:
         _, mgr, _ = app_client
         assert mgr._valid_keys.ttl == 60
 
+    def test_the_key_memory_runs_on_the_real_clock(self, app_client):
+        """A memory whose clock stands still never forgets: a revoked key would stay accepted."""
+        import time
+
+        _, mgr, _ = app_client
+        assert abs(mgr._valid_keys.timer() - time.monotonic()) < 5
+
+    @pytest.mark.parametrize("route", ROUTES)
+    def test_a_revoked_key_is_refused_once_the_minute_has_passed_and_not_before(self, app_client, route):
+        """Nothing is cleared by hand: the memory itself must let the key go when its time is up."""
+        client, mgr, _ = app_client
+        assert client.get(route, headers=HEADERS).status_code == 200            # checked, remembered
+        mgr._validate_api_key.side_effect = HTTPException(status_code=401, detail="refused")
+        memory = mgr._valid_keys
+        memory.expire(memory.timer() + memory.ttl - 1)                          # 59 s later
+        assert client.get(route, headers=HEADERS).status_code == 200
+        memory.expire(memory.timer() + memory.ttl + 1)                          # 61 s later
+        assert client.get(route, headers=HEADERS).status_code == 401
+
     def test_a_store_that_cannot_be_asked_about_the_key_is_503_not_401(self, app_client):
         client, mgr, _ = app_client
         mgr._valid_keys.clear()
