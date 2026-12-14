@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pandas as pd
+import sys
+
 import pytest
 
 from views_crafdapi.time import month_id_to_date
@@ -282,6 +284,71 @@ class TestHealthShowsTheGate:
         client, mgr, _ = app_client
         mgr._loader._gate_report = None
         assert "gate" not in client.get("/health", headers=HEADERS).json()
+
+
+class TestHealthShowsTheProgramsOwnMemory:
+    """#177: reported, never judged; and never the reason /health fails."""
+
+    def test_health_has_the_three_figures(self, app_client, monkeypatch):
+        import views_crafdapi.managers.api as api
+
+        client, mgr, _ = app_client
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 4608, "mapped_files_mb": 18944, "limit_mb": 24576})
+        mgr._loader._own_memory_peak_mb = 6144
+        assert client.get("/health", headers=HEADERS).json()["memory"] == {
+            "own_mb": 4608, "own_peak_mb": 6144, "limit_mb": 24576}
+
+    def test_the_peak_is_never_below_what_health_itself_reads(self, app_client, monkeypatch):
+        """Memory can grow outside a load (a bulk file built for a request); /health's own
+        reading counts towards the highest."""
+        import views_crafdapi.managers.api as api
+
+        client, mgr, _ = app_client
+        mgr._loader._own_memory_peak_mb = 6144
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 9216, "mapped_files_mb": 0, "limit_mb": 24576})
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_peak_mb"] == 9216
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 4096, "mapped_files_mb": 0, "limit_mb": 24576})
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_peak_mb"] == 9216
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+    def test_on_this_machine_the_own_share_is_a_positive_number(self, app_client):
+        client, _, _ = app_client
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_mb"] > 0
+
+    def test_memory_at_its_limit_does_not_degrade_health(self, app_client, monkeypatch):
+        """Reported, never judged: the monitor's alarm must not hang on a figure nobody has yet
+        set a limit for."""
+        import views_crafdapi.managers.api as api
+
+        client, mgr, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 24576, "mapped_files_mb": 0, "limit_mb": 24576})
+        mgr._loader._own_memory_peak_mb = 30000
+        body = client.get("/health", headers=HEADERS).json()
+        assert body["status"] == "healthy" and body["memory"]["own_peak_mb"] == 30000
+
+    def test_memory_is_reported_before_any_delivery_is_judged(self, app_client):
+        client, mgr, _ = app_client
+        mgr._loader._gate_report = None
+        assert "memory" in client.get("/health", headers=HEADERS).json()
+
+    def test_memory_that_cannot_be_read_does_not_fail_or_degrade_health(self, app_client, monkeypatch):
+        import views_crafdapi.managers.api as api
+
+        client, _, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+
+        def broken():
+            raise RuntimeError("no /proc here")
+        monkeypatch.setattr(api.memory, "read", broken)
+        body = client.get("/health", headers=HEADERS).json()
+        assert body["status"] == "healthy" and body["memory"]["own_mb"] is None
 
 
 class TestHealthAfterAnUnverifiedServe:
