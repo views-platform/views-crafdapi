@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from tests.test_dataset_service_wire import HASH, _service
 from views_crafdapi.managers import freshness
 from views_crafdapi.managers.prediction import SHARD_ARTIFACT_TYPE, SIDECAR_ARTIFACT_TYPE
+from tests.conftest import store_stand_in
 
 pytestmark = pytest.mark.layer4_infra
 
@@ -56,7 +57,7 @@ def _golden_manager(*, created_at, mutate=None, drop_shard=False):
         "type": "sampled_forecast_manifest", "category": "forecast", "name": "un_crafd",
         "$createdAt": created_at,
     }
-    mgr = MagicMock()
+    mgr = store_stand_in()
     mgr.get_latest_manifest.return_value = manifest_doc
 
     def resolve(names, artifact_type):

@@ -2,12 +2,14 @@
 before any partner asks, and hands over complete data in one step."""
 
 import asyncio
+import contextlib
 import logging
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.conftest import gate_off, make_fao_df
+from tests.conftest import gate_off, make_fao_df, store_stand_in
 from views_crafdapi.data.handlers import ForecastDataset
 from views_crafdapi.managers.bulk_files import BulkFiles
 from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
@@ -67,7 +69,7 @@ class _Service:
 
 
 def _store(forecast_id="fc1", history_id="h1"):
-    store = MagicMock()
+    store = store_stand_in()
     store.get_latest_manifest.return_value = {"fileId": forecast_id}
     store.get_latest_file_id.return_value = history_id
     return store
@@ -268,6 +270,23 @@ def test_the_handed_over_data_is_read_freshly_from_disk(tmp_path):
     assert served is not service.forecast and served.source_file_id == "fc1"
 
 
+@pytest.mark.parametrize("part", ["forecast", "history"])
+def test_the_handed_over_data_shares_nothing_with_what_was_loaded(tmp_path, part):
+    """A different object is not enough: a copy of a dataset shares its draws and may share its
+    pandas index, and an index built in two threads at once gave wrong answers (#224). What the
+    routes get must share no buffer and no index with what the loader thread loaded."""
+    import numpy as np
+
+    loader, service, _, _ = _loader(tmp_path)
+    loader.refresh()
+    served, loaded = getattr(loader.served(), part), getattr(service, part)
+    assert served is not loaded
+    for target in loaded.targets:
+        assert not np.shares_memory(served._sample_array(target), loaded._sample_array(target)), target
+    assert served.dataframe.index is not loaded.dataframe.index
+    assert served.geo_metadata.index is not loaded.geo_metadata.index
+
+
 def test_without_a_matching_disk_slot_a_later_hand_over_is_refused(tmp_path):
     """After the first load the loaded object may share its index with what the routes read, so
     it is never handed over; the data already served stays."""
@@ -444,3 +463,216 @@ def test_the_loader_reads_the_disk_slot_the_real_service_writes(tmp_path):
                              configs_getter=lambda: {}, api_key_hash_fn=hash_fn,
                              check_staleness_fn=lambda *a, **k: None)
     assert service.api_key_hash("server-key") == "h-server-key"
+
+
+async def _run_until(loader, done, after=None):
+    """Run the loader until `done()` is true (at most 10 s), then stop it. Fails if it never is."""
+    task = asyncio.create_task(loader.run(minutes=0.0005))
+    for _ in range(200):
+        if done():
+            break
+        await asyncio.sleep(0.05)
+    else:
+        loader.stop()
+        await task
+        raise AssertionError("the loader did not get there within 10 s")
+    result = after() if after else None
+    loader.stop()
+    await task
+    return result
+
+
+def test_what_a_killed_load_left_behind_is_removed_before_the_first_check(tmp_path):
+    """#243: the sweep runs once at start, before anything is loaded, and never again: a staging
+    folder made by a load in flight must not be removed under it. It runs off the event loop, so
+    requests are answered while tens of gigabytes are deleted."""
+    import threading
+
+    loader, service, store, _ = _loader(tmp_path)
+    leftover = tmp_path / "datasets" / "abc_forecast_value.0123.tmp"
+    leftover.mkdir(parents=True)
+    seen = {}
+    load, sweep = service.get_latest_dataset, loader._disk_cache.sweep_scratch
+
+    def loading(manager, key, category):
+        seen.setdefault("leftover_at_first_load", leftover.exists())
+        return load(manager, key, category)
+
+    def sweeping():
+        seen["sweep_thread"] = threading.current_thread()
+        return sweep()
+    service.get_latest_dataset = loading
+    loader._disk_cache.sweep_scratch = sweeping
+    in_flight = tmp_path / "datasets" / "abc_forecast_value.4567.tmp"
+
+    async def scenario():
+        await _run_until(loader, lambda: loader.served() is not None)
+        loader._stopping.clear()
+        in_flight.mkdir()
+        checks = store.get_latest_manifest.call_count
+        await _run_until(loader, lambda: store.get_latest_manifest.call_count >= checks + 3)
+
+    asyncio.run(scenario())
+    assert seen["leftover_at_first_load"] is False and not leftover.exists()
+    assert seen["sweep_thread"] is not threading.main_thread()
+
+
+def test_a_later_run_of_the_loader_does_not_sweep_a_load_in_flight(tmp_path):
+    """The folder made after the first load is still there after several more checks."""
+    loader, _, store, _ = _loader(tmp_path)
+    in_flight = tmp_path / "datasets" / "abc_forecast_value.4567.tmp"
+
+    async def scenario():
+        task = asyncio.create_task(loader.run(minutes=0.0005))
+        for _ in range(200):
+            if loader.served() is not None:
+                break
+            await asyncio.sleep(0.05)
+        in_flight.mkdir()
+        checks = store.get_latest_manifest.call_count
+        for _ in range(200):
+            if store.get_latest_manifest.call_count >= checks + 3:
+                break
+            await asyncio.sleep(0.05)
+        reached = store.get_latest_manifest.call_count >= checks + 3
+        loader.stop()
+        await task
+        return reached
+
+    assert asyncio.run(scenario()) is True
+    assert in_flight.exists()
+
+
+def test_the_sweep_runs_even_without_a_server_key(tmp_path):
+    loader, _, _, _ = _loader(tmp_path, key=None)
+    leftover = tmp_path / "datasets" / "abc_forecast_value.0123.tmp"
+    leftover.mkdir(parents=True)
+    asyncio.run(_run_until(loader, lambda: not leftover.exists()))
+
+
+def test_a_failing_sweep_does_not_keep_the_service_from_loading(tmp_path, monkeypatch):
+    loader, _, _, _ = _loader(tmp_path)
+
+    def broken():
+        raise RuntimeError("anything at all")
+    monkeypatch.setattr(loader._disk_cache, "sweep_scratch", broken)
+    asyncio.run(_run_until(loader, lambda: loader.served() is not None))
+    assert loader.served() is not None
+
+
+# --- #177: the loader reports the program's own memory ------------------------------------------
+
+def _reading(own_mb, mapped=1024, limit=24576):
+    return {"own_mb": own_mb, "mapped_files_mb": mapped, "limit_mb": limit}
+
+
+def test_each_heavy_step_of_a_load_logs_the_programs_own_memory(tmp_path, caplog, monkeypatch):
+    import views_crafdapi.managers.forecast_loader as fl
+
+    monkeypatch.setattr(fl.memory, "Watch", lambda note, seconds=1.0: contextlib.nullcontext())
+    readings = iter([_reading(2048), _reading(5120, mapped=2048), _reading(4096, mapped=2048),
+                     _reading(3072, mapped=4096, limit=None)])
+    loader, service, _, _ = _loader(tmp_path)
+    done_before_each_reading = []   # each reading is taken AFTER its step, not before it
+
+    def read():
+        done_before_each_reading.append((len(service.loads), loader.gate_report() is not None or judged["yes"],
+                                         len(list((tmp_path / "bulk").glob("*.parquet")))))
+        return next(readings)
+    judged = {"yes": False}
+    judge = loader._judge
+
+    def judging(*a, **k):
+        result = judge(*a, **k)
+        judged["yes"] = True
+        return result
+    loader._judge = judging
+    monkeypatch.setattr(fl.memory, "read", read)
+    assert loader.own_memory_peak_mb() is None
+    with caplog.at_level(logging.INFO):
+        assert loader.refresh()
+    forecast, recorded, gate, bulk = done_before_each_reading
+    assert forecast[0] == 1 and recorded[0] == 2            # loads done: the forecast, then both
+    assert gate[1] is True and recorded[1] is False         # the gate has run
+    assert bulk[2] > 0 and gate[2] == 0                     # the bulk files are built
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("loader: memory after")]
+    assert lines == [
+        "loader: memory after the forecast: own 2.0 GB now, 2.0 GB at its highest since start; mapped files 1.0 GB; limit 24.0 GB",
+        "loader: memory after the recorded deaths: own 5.0 GB now, 5.0 GB at its highest since start; mapped files 2.0 GB; limit 24.0 GB",
+        "loader: memory after the gate: own 4.0 GB now, 5.0 GB at its highest since start; mapped files 2.0 GB; limit 24.0 GB",
+        "loader: memory after the bulk files: own 3.0 GB now, 5.0 GB at its highest since start; mapped files 4.0 GB; limit not known",
+    ]
+    assert loader.own_memory_peak_mb() == 5120          # the highest, not the last
+
+
+def test_memory_a_step_needed_and_gave_back_is_in_the_peak(tmp_path, monkeypatch):
+    """The recorded deaths need 20 GB while they load and settle at 5 GB. Readings after each
+    step never see 20; the watch that runs during the load does."""
+    import views_crafdapi.managers.forecast_loader as fl
+
+    now = {"own_mb": 2048}
+    monkeypatch.setattr(fl.memory, "read", lambda: _reading(now["own_mb"]))
+    watch = fl.memory.Watch
+    monkeypatch.setattr(fl.memory, "Watch", lambda note, seconds=1.0: watch(note, seconds=0.005))
+    loader, service, _, _ = _loader(tmp_path)
+    load = service.get_latest_dataset
+
+    def loading(manager, key, category):
+        if category == "historical":
+            now["own_mb"] = 20480
+            deadline = time.monotonic() + 5
+            while (loader.own_memory_peak_mb() or 0) < 20480 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            now["own_mb"] = 5120
+        return load(manager, key, category)
+    service.get_latest_dataset = loading
+    assert loader.refresh()
+    assert loader.own_memory_peak_mb() == 20480
+
+
+def test_no_memory_line_claims_recorded_deaths_that_failed_to_load(tmp_path, caplog):
+    loader, service, _, _ = _loader(tmp_path)
+    service.fail_history = True
+    with caplog.at_level(logging.INFO):
+        loader.refresh()
+    steps = [r.getMessage().split(":")[1] for r in caplog.records if r.getMessage().startswith("loader: memory after")]
+    assert not any("recorded deaths" in step for step in steps) and any("the forecast" in step for step in steps)
+
+
+@pytest.mark.parametrize("reading", ["raises", "says nothing"])
+def test_memory_that_cannot_be_read_never_fails_a_load(tmp_path, monkeypatch, reading):
+    import views_crafdapi.managers.forecast_loader as fl
+
+    def read():
+        if reading == "raises":
+            raise RuntimeError("no /proc here")
+        return {"own_mb": None, "mapped_files_mb": None, "limit_mb": None}
+    monkeypatch.setattr(fl.memory, "read", read)
+    loader, _, _, _ = _loader(tmp_path)
+    assert loader.refresh() and loader.served() is not None
+    assert loader.own_memory_peak_mb() is None
+
+
+def test_the_highest_is_kept_across_loads(tmp_path, monkeypatch):
+    import views_crafdapi.managers.forecast_loader as fl
+
+    monkeypatch.setattr(fl.memory, "Watch", lambda note, seconds=1.0: contextlib.nullcontext())
+    now = {"own_mb": 8192}
+    monkeypatch.setattr(fl.memory, "read", lambda: _reading(now["own_mb"]))
+    loader, service, store, _ = _loader(tmp_path)
+    loader.refresh()
+    now["own_mb"] = 2048                                   # the next delivery needs less
+    service.forecast = _dataset(5, "fc2")
+    store.get_latest_manifest.return_value = {"fileId": "fc2"}
+    assert loader.refresh()
+    assert loader.own_memory_peak_mb() == 8192
+
+
+def test_a_system_that_gives_no_figure_is_not_logged_as_a_fault(tmp_path, monkeypatch, caplog):
+    import views_crafdapi.managers.forecast_loader as fl
+
+    monkeypatch.setattr(fl.memory, "read", lambda: {"own_mb": None, "mapped_files_mb": None, "limit_mb": None})
+    loader, _, _, _ = _loader(tmp_path)
+    with caplog.at_level(logging.INFO):
+        loader.refresh()
+    assert "memory" not in caplog.text

@@ -80,8 +80,8 @@ in the `X-API-Key` header, and each answers with one Parquet file.
 Each file says where it came from, in headers, because forecast and history are loaded separately
 and can come from different deliveries (§5):
 
-- a forecast file: `X-Forecast-Run` (the run that made it) and `X-Forecast-Made-In` (the month it
-  was made in, such as `2026-12`);
+- a forecast file: `X-Forecast-Run` (the run that made it) and `X-Forecast-First-Month` (the first
+  month it covers, such as `2026-12`; named `X-Forecast-Made-In` until 2026-12-14);
 - a history file: `X-History-Last-Month`, the last recorded month it holds.
 
 Normally the history's last month is the month before the forecast's first. When it is not, the two

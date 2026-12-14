@@ -165,7 +165,7 @@ class _Download:
                  headers=None):
         self.status_code, self.ok = status, status == 200
         self.headers = dict(headers) if headers is not None else (
-            {"X-Forecast-Made-In": made_in, "X-Forecast-Run": "run_1"} if made_in else {})
+            {"X-Forecast-First-Month": made_in, "X-Forecast-Run": "run_1"} if made_in else {})
         self.headers["Content-Type"] = "application/vnd.apache.parquet"   # never returned as a source
         self._body, self._breaks, self.text = body, breaks, detail
 
@@ -196,7 +196,7 @@ class TestDownloadBulk:
         mock_get.return_value = _Download(body=b"abcdef")
         target = tmp_path / "country_sb.parquet"
         assert client.download_bulk_to("forecast", "country", "sb", target) == {
-            "X-Forecast-Made-In": "2026-11", "X-Forecast-Run": "run_1"}
+            "X-Forecast-First-Month": "2026-11", "X-Forecast-Run": "run_1"}
         assert target.read_bytes() == b"abcdef" and list(tmp_path.iterdir()) == [target]
         assert mock_get.call_args.args == ("http://localhost:8080/bulk/forecast/country/sb",)
         assert mock_get.call_args.kwargs["headers"] == {"X-API-Key": "test-api-key"}
@@ -205,7 +205,7 @@ class TestDownloadBulk:
     @patch("views_crafdapi.client.requests.get")
     def test_a_busy_server_is_tried_again(self, mock_get, client, tmp_path, status):
         mock_get.side_effect = [_Download(status), _Download(status), _Download(body=b"abcdef")]
-        assert client.download_bulk_to("forecast", "grid", "ns", tmp_path / "f", wait_seconds=0)["X-Forecast-Made-In"] == "2026-11"
+        assert client.download_bulk_to("forecast", "grid", "ns", tmp_path / "f", wait_seconds=0)["X-Forecast-First-Month"] == "2026-11"
         assert (tmp_path / "f").read_bytes() == b"abcdef"
 
     @patch("views_crafdapi.client.time.sleep")
@@ -251,7 +251,7 @@ class TestDownloadBulk:
     @patch("views_crafdapi.client.requests.get")
     def test_an_answer_without_the_forecast_month_is_refused(self, mock_get, client, tmp_path):
         mock_get.return_value = _Download(body=b"abcdef", made_in=None)
-        with pytest.raises(RuntimeError, match="no X-Forecast-Made-In header"):
+        with pytest.raises(RuntimeError, match="no X-Forecast-First-Month header"):
             client.download_bulk_to("forecast", "grid", "sb", tmp_path / "f")
         assert list(tmp_path.iterdir()) == []
 
@@ -281,7 +281,7 @@ class TestDownloadBulk:
         monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
         mock_get.return_value = _Download(body=_parquet_bytes())
         table, source = client.download_bulk("forecast", "country", "sb")
-        assert source["X-Forecast-Made-In"] == "2026-11" and table.shape == (2, 3)
+        assert source["X-Forecast-First-Month"] == "2026-11" and table.shape == (2, 3)
         table, _ = client.download_bulk("forecast", "country", "sb", ["2026-12"], ["month", "sb_mean"])
         assert table.to_dict("list") == {"month": ["2026-12"], "sb_mean": [3.0]}
         mock_get.return_value = _Download(body=_parquet_bytes(), headers={"X-History-Last-Month": "2026-10"})

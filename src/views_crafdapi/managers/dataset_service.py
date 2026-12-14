@@ -1,8 +1,10 @@
-"""The forecast/historical data-fetch pipeline (epic #144 / C-36, S2).
+"""The forecast/historical data-fetch pipeline (epic #144, S2).
 
 `DatasetService` owns the three-tier fetch — in-memory cache → disk cache → remote
-Appwrite download → format-cascade parse → `ForecastDataset` construction →
-value/metadata plausibility (C-72) → disk-cache write → provenance lineage (C-86).
+Appwrite download. A forecast is assembled from its manifested wire run, a month at a time; the
+recorded deaths are streamed from their parquet file, a row group at a time, and a file that
+reader cannot take is refused (#435). Both are checked for plausibility, written to the disk
+cache, and their provenance recorded.
 It was extracted from `CrafdApiManager._get_latest_dataframe` (a 205-LOC method) so
 the data pipeline has one reason to change (the fetch/cache strategy), separate
 from the HTTP surface (routing) and lifecycle that remain in `CrafdApiManager`.
@@ -13,7 +15,6 @@ cache-stats all see the same objects), along with the API-key hash and staleness
 callables (single source of truth) and a config getter. Behaviour is byte-identical
 to the pre-extraction method.
 """
-import io
 import logging
 import os
 import time
@@ -96,7 +97,7 @@ UNAUTHORIZED_DETAIL = "API key not authorized"
 def refuse_if_unauthorized(e: Exception) -> None:
     """A metadata lookup the store refused (401/403) is not a blip: the key was revoked or never
     had access. Nothing is served — not from the warm cache, the disk or the fallback — and the
-    caller gets 401 on this very request (C-268, #159). Anything else returns, to be handled as
+    caller gets 401 on this very request (#159). Anything else returns, to be handled as
     the outage it is. Used at every lookup handler on the serving path, in this module and in
     the routes."""
     if isinstance(e, MetadataLookupError) and e.is_unauthorized:
@@ -104,7 +105,7 @@ def refuse_if_unauthorized(e: Exception) -> None:
 
 
 def _withdrawn_by_operator(file_id: Optional[str]) -> bool:
-    """Has the operator withdrawn this run with the C-71 controls — quarantined it, or left it off
+    """Has the operator withdrawn this run with the rollback controls — quarantined it, or left it off
     an active approval allowlist? Both are environment variables, so this needs no store and
     holds even when the metadata store cannot be reached."""
     approved = _get_approved_file_ids()
@@ -125,7 +126,7 @@ def _cache_hit_serving_state(manifest_known: bool) -> Dict[str, Any]:
     Healthy when the cached run was checked against the current manifest. When the manifest
     lookup itself failed, the cached run is still served — never drop a good entry on a lookup
     failure — but it is *unverified*: the store could not say whether it is still current, or
-    whether it was quarantined. /health reports that as degraded (C-233, #158).
+    whether it was quarantined. /health reports that as degraded (#158).
     """
     if manifest_known:
         return {"degraded": False}
@@ -136,7 +137,7 @@ def _cache_hit_serving_state(manifest_known: bool) -> Dict[str, Any]:
 
 
 def _served_entry(disk: Dict[str, Any]) -> Dict[str, Any]:
-    """C-282 (#170): which build wrote the disk slot a forecast is served from, and when.
+    """#170: which build wrote the disk slot a forecast is served from, and when.
 
     Read from the slot's own meta, never inferred from the running code: after a deploy the slot
     may still hold what the previous build wrote, and /health exists to show that.
@@ -200,7 +201,7 @@ class DatasetService:
         # (authoritative for /provenance — the store's *newest* record may differ from the served
         # run). None until the first forecast serve. Read via ``served_forecast_provenance()``.
         self._last_forecast_provenance: Optional[Dict[str, Any]] = None
-        # C-282 (#170): ``{written_by, written_at, source_kind}`` of the disk slot the current
+        # #170: ``{written_by, written_at, source_kind}`` of the disk slot the current
         # forecast is served from (see ``_served_entry``). None until the first forecast serve, and
         # from the moment a request has to go to the store until it serves one. Per worker and not
         # per API key, like its siblings above. Read via ``served_forecast_entry()``.
@@ -228,7 +229,7 @@ class DatasetService:
         return self._last_forecast_provenance
 
     def served_forecast_entry(self) -> Optional[Dict[str, Any]]:
-        """C-282 (#170): which build wrote the forecast currently being served, for /health
+        """#170: which build wrote the forecast currently being served, for /health
         (see ``self._served_forecast_entry``)."""
         return self._served_forecast_entry
 
@@ -248,7 +249,7 @@ class DatasetService:
         Every return point returns the dataset that *this* request selected. Callers must never
         re-read the warm cache afterwards to find it: the last-good fallback deliberately leaves
         the warm cache empty (ADR-033 decision (i)), so on a cold worker that slot is ``None`` and
-        on a warm one it can hold a different run (C-356, #156).
+        on a warm one it can hold a different run (#156).
 
         Args:
             manager: The PredictionStoreManager instance
@@ -297,7 +298,7 @@ class DatasetService:
                 logger.warning(f"Manifest lookup failed (non-blocking; serving cache): {e}")
                 manifest_doc = _MANIFEST_UNFETCHED
 
-        # C-172: the non-forecast (historical) path has no manifest to re-key on, so a cached
+        # The non-forecast (historical) path has no manifest to re-key on, so a cached
         # historical entry kept being served until TTL even after a newer historical artifact was
         # uploaded — stale up to the 3.5-week disk TTL. Look up the newest historical fileId once
         # (a cheap metadata query, NO download — mirrors the manifest lookup above) and use it to
@@ -344,7 +345,7 @@ class DatasetService:
                     manifest_doc is not _MANIFEST_UNFETCHED
                 )
                 self._last_forecast_provenance = cache.get("provenance")  # S7 (#252)
-                self._served_forecast_entry = cache.get("served_entry")  # C-282 (#170)
+                self._served_forecast_entry = cache.get("served_entry")  # #170
             return cache["dataset"].copy()
 
         # Check disk cache second (shared across workers). Post-S5 (#154) a hit returns a
@@ -357,7 +358,7 @@ class DatasetService:
         # disk and forces re-ingest. With no manifest (wire_identity None) the disk read is
         # unchanged (legacy/historical, TTL-governed). `not force_refresh` short-circuits first so
         # a forced refresh skips the disk read AND its check_file_id probe.
-        # C-172: mirror the forecast re-key for historical — skip the disk read (BEFORE loading the
+        # Mirror the forecast re-key for historical — skip the disk read (BEFORE loading the
         # value-dir) when a newer historical file exists, via the same cheap check_file_id meta probe.
         legacy_fresh = (
             category == "forecast"
@@ -369,7 +370,7 @@ class DatasetService:
             or self._disk_cache.check_file_id(api_key_hash, category, wire_identity)
         ):
             disk_cache = self._disk_cache.read(api_key_hash, category)
-            # S6a (#208, C-166 §4.4 disk-half): a disk entry is servable only if it passes the
+            # S6a (#208, §4.4 disk-half): a disk entry is servable only if it passes the
             # SAME identity guard as a warm entry. This matters once wire runs live on disk: when
             # the manifest is quarantined-to-nothing (wire_identity None), check_file_id above is
             # bypassed, so without this a stale disk WIRE entry would still be served. _identity_ok
@@ -386,10 +387,10 @@ class DatasetService:
                 dataset = disk_cache['dataset']
                 file_id = disk_cache['file_id']
 
-                # Update in-memory cache with the loaded dataset. S6a (#208, C-166 resolved):
+                # Update in-memory cache with the loaded dataset. S6a (#208):
                 # derive source_kind + provenance from the disk meta — a disk-persisted WIRE run
                 # (now possible) must NOT be mistagged "legacy" (that would defeat the §4.4
-                # zero-manifest guard in _identity_ok), and its C-86 lineage must survive a restart.
+                # zero-manifest guard in _identity_ok), and its lineage must survive a restart.
                 cache["data"] = dataset.dataframe
                 cache["file_id"] = file_id
                 cache["timestamp"] = disk_cache['timestamp']
@@ -397,7 +398,7 @@ class DatasetService:
                 # `.get` defaults tolerate a partial/legacy meta; the real read always supplies both.
                 cache["source_kind"] = disk_cache.get("source_kind", "legacy")
                 cache["provenance"] = disk_cache.get("provenance")
-                cache["served_entry"] = _served_entry(disk_cache)  # C-282 (#170)
+                cache["served_entry"] = _served_entry(disk_cache)  # #170
 
                 logger.info(f"Loaded {category} dataset from disk cache ({len(dataset.dataframe)} rows)")
                 # S4 (#249): an identity-matched disk hit is a normal serve — clear degraded state
@@ -407,13 +408,13 @@ class DatasetService:
                         manifest_doc is not _MANIFEST_UNFETCHED
                     )
                     self._last_forecast_provenance = cache.get("provenance")  # S7 (#252)
-                    self._served_forecast_entry = cache["served_entry"]  # C-282 (#170)
+                    self._served_forecast_entry = cache["served_entry"]  # #170
                 return dataset.copy()
 
         # Need to download from remote
         logger.info(f"Refreshing latest {category} dataframe cache")
         if category == "forecast":
-            # C-282 (#170): from here nothing is served until a branch below succeeds, so a 503,
+            # #170: from here nothing is served until a branch below succeeds, so a 503,
             # a 401 or a 500 leaves no entry naming a forecast this request did not serve.
             self._served_forecast_entry = None
 
@@ -430,7 +431,7 @@ class DatasetService:
             #   Served  → serve.
             #   Refused → a manifested run exists but is NOT servable: the last-good manifested run
             #             within the SLA, flagged degraded (§6), else 503 — never the legacy
-            #             artifact (the C-170 fix). Decision (i): a persistently-unservable run is
+            #             artifact. Decision (i): a persistently-unservable run is
             #             re-evaluated and re-refused on each request (no refusal caching).
             #   NoRun   → no manifested run: the same bounded fallback, else 503 (S1/#264).
             result = selection.run_gates(result, (_identifiable_gate,))
@@ -438,7 +439,7 @@ class DatasetService:
                 # Normal serve — clear any prior degraded/fallback state (producer recovered).
                 self._forecast_serving_state = {"degraded": False}
                 self._last_forecast_provenance = result.provenance  # S7 (#252): served-run lineage
-                self._served_forecast_entry = cache.get("served_entry")  # C-282 (#170)
+                self._served_forecast_entry = cache.get("served_entry")  # #170
                 return result.dataset.copy()
             if isinstance(result, selection.Refused):
                 logger.error(
@@ -480,17 +481,17 @@ class DatasetService:
         # "forecast"` (i.e. `/historical`): the forecast block above handles every SelectionResult
         # (Served/Refused/NoRun) with a return-or-raise and never falls through, so a forecast can
         # no longer be served from a loose legacy artifact. Historical still arrives as loose files
-        # until the producer co-delivers it on the wire path (epic #263 S5 / C-169).
+        # until the producer co-delivers it on the wire path (epic #263 S5).
         # Get the latest file from the prediction bucket with category filter.
-        # Resolve provenance (C-86) in the same query: this records *which* artifact and
+        # Resolve provenance in the same query: this records *which* artifact and
         # *which upstream source/pipeline* is being brought into service.
         filters = {"category": category}
         try:
             provenance = manager.get_latest_provenance(filters=filters)
         except MetadataLookupError as e:
             refuse_if_unauthorized(e)
-            # The store could not be asked, which is not "no files exist" (C-233, #158). Its
-            # error text goes to the log, not the response (C-264).
+            # The store could not be asked, which is not "no files exist" (#158). Its
+            # error text goes to the log, not the response.
             logger.error("%s lineage lookup failed: %s", category, e)
             raise HTTPException(status_code=503, detail="Metadata store unavailable") from e
         if not provenance:
@@ -500,7 +501,7 @@ class DatasetService:
             )
         file_id = provenance.file_id
 
-        # C-86: emit a lineage record so a silent upstream source switch (viewser→datafactory)
+        # Emit a lineage record so a silent upstream source switch (viewser→datafactory)
         # is visible. `source=unknown` means the producer did not stamp a provenance field.
         logger.info(
             f"Serving {category} provenance: source={provenance.source} "
@@ -514,153 +515,16 @@ class DatasetService:
         # implementation of the file-cache check + download + empty guard.
         file_bytes = self._download_file_bytes(manager, file_id, current_time)
 
-        # C-263 (#98): for historical, try the streaming ingest first. It writes the value-dir
-        # a row group at a time instead of decoding the 28.4M-row artifact into one pandas frame
-        # and copying out of it — measured on the real artifact, 3.9 GB peak against ~9.8 GB, and
-        # flat rather than linear in the row count. It returns None when the artifact does not
-        # satisfy the already-dense-and-sorted precondition, and the unchanged in-memory path
-        # below then runs exactly as before.
-        if category == "historical":
-            streamed = self._try_stream_historical(
-                api_key_hash, category, file_bytes, file_id, provenance, cache, current_time
-            )
-            if streamed is not None:
-                return streamed
-
-        # Try to read with different formats and encodings
-        df = None
-        errors = []
-
-        # Try parquet first (common for prediction data)
-        try:
-            df = pd.read_parquet(io.BytesIO(file_bytes))
-            logger.info("Successfully read file as parquet")
-        except Exception as e:
-            errors.append(f"Parquet: {str(e)}")
-            if file_bytes[:4] == b"PAR1":
-                err_msg = f"File {file_id} has parquet header but failed to parse: {e}"
-                logger.error(err_msg)
-                raise HTTPException(status_code=500, detail=err_msg)
-
-        # Try CSV with utf-8 only — latin-1/iso-8859-1/cp1252 accept any byte
-        # sequence, which masks format detection failures and produces garbage.
-        if df is None:
-            try:
-                df = pd.read_csv(io.BytesIO(file_bytes), encoding='utf-8')
-                logger.info("Successfully read file as CSV with utf-8 encoding")
-            except Exception as e:
-                errors.append(f"CSV (utf-8): {str(e)}")
-
-        # Try JSON
-        if df is None:
-            try:
-                df = pd.read_json(io.BytesIO(file_bytes))
-                logger.info("Successfully read file as JSON")
-            except Exception as e:
-                errors.append(f"JSON: {str(e)}")
-
-        # Pickle is intentionally NOT in the cascade: pd.read_pickle() uses Python's
-        # pickle.load(), which executes arbitrary code during deserialization — a remote
-        # code-execution path on untrusted Appwrite bytes (register C-59). No production
-        # file uses pickle (all are parquet), so it is excluded entirely.
-
-        # Try feather
-        if df is None:
-            try:
-                df = pd.read_feather(io.BytesIO(file_bytes))
-                logger.info("Successfully read file as feather")
-            except Exception as e:
-                errors.append(f"Feather: {str(e)}")
-
-        # If all attempts failed, raise an error with details
-        if df is None:
-            error_details = "\n".join(errors)
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to parse file. Attempted formats:\n{error_details}"
-            )
-
-        # Memory: downcast the low-cardinality geography name/ISO3 columns to `category` before
-        # building the dataset, and drop the raw bytes.
-        #
-        # **Corrected 2026-08-18 (C-263).** This comment previously claimed the four columns
-        # "cost ~6-7 GB" held as object strings. That figure came from `memory_usage(deep=True)`,
-        # which sums `sys.getsizeof` per element and therefore counts each shared string object
-        # once per row. Arrow's `to_pandas` interns repeated values, so an object column of a few
-        # hundred distinct labels costs one pointer per row (~8 bytes), not a string per row.
-        # Measured on the real 28.4M-row artifact, reading these four columns dictionary-encoded
-        # rather than as objects moves peak RSS by ~0.7 GB, not ~6 GB. The cast is kept — it is
-        # cheap, it makes the dtype explicit rather than incidental, and `groupby(observed=True)`
-        # downstream depends on it — but it is not what makes the cold load fit.
-        # The `*_code` columns stay numeric.
-        for _col in ForecastDataset._CATEGORICAL_METADATA_COLS:
-            if _col in df.columns and df[_col].dtype == object:
-                df[_col] = df[_col].astype("category")
-
-        # `del file_bytes` alone was a no-op: `_download_file_bytes` stored the same object in
-        # `self._file_cache`, so the local name was not the last reference and nothing was freed.
-        # Drop the cache entry too — the wire path already does exactly this for each shard, for
-        # exactly this reason. The artifact is about to be persisted to the disk cache, so the
-        # bytes have no second reader.
-        self._file_cache.pop(file_id, None)
-        del file_bytes
-
-        # Create a ViewsDataset from the dataframe
-        try:
-            if category == "historical":
-                targets = self._configs_getter().get("historical_targets")
-                if not targets:
-                    index_cols = {"month_id", "priogrid_id", "priogrid_gid"}
-                    meta_cols = set(ForecastDataset._METADATA_COLS)
-                    targets = [c for c in df.columns if c not in index_cols | meta_cols]
-                    logger.info(f"Auto-detected historical targets: {targets}")
-                dataset = ForecastDataset(df, targets=targets)
-            else:
-                dataset = ForecastDataset(df)
-            # C-72: reject schema-valid-but-implausible values before they are cached and
-            # served to FAO — prediction values (non-finite / negative) and geographic
-            # metadata (out-of-range coordinates, malformed ISO3, negative GAUL codes).
-            # C-263: release the source frame before validation and the disk-cache write.
-            # `ForecastDataset` copies what it keeps (`to_array_columns` copies, `sort_index`
-            # copies, the geo table is taken with `.copy()`), so after construction nothing in
-            # the dataset points at `df` — but the local name did, which kept the full decoded
-            # artifact resident through `to_value()`. On the 28.4M-row historical that is the
-            # single largest avoidable term in the cold-start peak.
-            del df
-            dataset.validate_value_plausibility()
-            dataset.validate_metadata_plausibility()
-        except Exception as e:
-            logger.error(f"Failed to create ViewsDataset: {e}", exc_info=True)
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to process downloaded data into a valid dataset."
-            )
-
-        # Write processed dataset to disk cache for other workers to use, keyed on the artifact's
-        # file id. Since S1/#264 this path is `/historical`-only: a forecast never reaches it.
-        self._disk_cache.write(
-            api_key_hash, category, dataset, file_id,
-            source_kind="legacy", provenance=provenance.to_dict(),
+        # The recorded deaths are read a row group at a time (#98): the 28-million-row file is never
+        # decoded whole. There is no second way in: a file the streaming reader cannot take is
+        # refused (#435). Reading it whole into pandas needed about 12 GB inside a process with a
+        # 24 GB limit, enough to get the service killed; without the recorded deaths the forecast
+        # is still served (ADR-046 §5) and /health says so.
+        return self._stream_historical(
+            api_key_hash, category, file_bytes, file_id, provenance, cache, current_time
         )
 
-        # Update in-memory cache with the processed dataframe from the dataset, keyed on the
-        # artifact's own file id (this path is historical-only, so there is no manifest identity).
-        dataset.source_file_id = file_id   # which delivery, for the bulk files (#203)
-        cache["data"] = dataset.dataframe
-        cache["file_id"] = file_id
-        cache["timestamp"] = current_time
-        cache["dataset"] = dataset
-        cache["source_kind"] = "legacy"  # S5 (#207): powers the §4.4 zero-manifest guard
-        cache["provenance"] = provenance.to_dict()  # C-86: lineage of the served artifact
-
-        logger.info(f"Successfully loaded {category} dataframe with {len(dataset.dataframe)} rows")
-
-        # S1 (#264): the legacy path is `/historical`-only now — a forecast never reaches here (it is
-        # served from a manifested run or fails visible above), so no forecast serving-state is set.
-
-        return dataset.copy()
-
-    def _try_stream_historical(
+    def _stream_historical(
         self,
         api_key_hash: str,
         category: str,
@@ -669,17 +533,15 @@ class DatasetService:
         provenance,
         cache: Dict[str, Any],
         current_time: float,
-    ) -> Optional[ForecastDataset]:
-        """C-263 (#98): assemble the historical value-dir without decoding the artifact whole.
+    ) -> ForecastDataset:
+        """#98: assemble the historical value-dir without decoding the artifact whole.
 
-        Returns the served dataset on success, or ``None`` to fall through to the in-memory
-        path — which is what happens for any artifact that is not already dense and in
-        ``sort_index()`` order, and for any failure at all. This is a memory optimisation, so
-        it is never allowed to be the reason a request fails: everything it can raise is caught
-        and degrades to the path that was already there.
+        Returns the served dataset. A file that is not already dense and in ``sort_index()``
+        order, or that the reader fails on for any other reason, is refused with a 500 and an
+        ERROR naming why (#435): the loader then serves the forecast without its recorded deaths.
 
         The staged dir is adopted with the same ``write_value_dir`` the wire path uses, then read
-        back memory-mapped, so the served dataset is the one ``from_value`` produces either way.
+        back memory-mapped, so the served dataset is the one ``from_value`` produces.
         """
         staging = None
         try:
@@ -687,9 +549,9 @@ class DatasetService:
             staging = self._disk_cache.staging_dir(api_key_hash, category)
             artifact = staging / "_artifact.parquet"
             artifact.write_bytes(file_bytes)
-            # The bytes are on disk now; drop the in-memory copy AND the cache entry that
-            # otherwise keeps it alive for the rest of the process's life.
-            self._file_cache.pop(file_id, None)
+            # The bytes are on disk now. The cache entry that would keep them alive for the rest
+            # of the process's life is dropped in the `finally` below, on every way out; the
+            # bytes themselves live until this call and its caller return.
 
             names = list(pq.ParquetFile(artifact).schema_arrow.names)
             if not targets:
@@ -727,34 +589,34 @@ class DatasetService:
             cache["provenance"] = provenance.to_dict()
             logger.info(
                 f"Streamed {category} value-dir: {rows} rows, targets={targets} "
-                f"(C-263 low-memory path)"
+                f"(the low-memory path)"
             )
             return dataset.copy()
         except historical_stream.ImplausibleArtifact as e:
-            # C-72 is not a streaming problem, so it must not be answered by trying the other
-            # streamer. The in-memory path would reach the same verdict after paying the full
-            # ~12 GB peak this change exists to avoid, and falling back once left the *adopted*
-            # bad value-dir in the cache slot for the next request to serve unvalidated. Fail
-            # loud here, with the same 500 the in-memory path raises.
             logger.error("Historical artifact failed plausibility while streaming: %s", e)
             raise HTTPException(
                 status_code=500,
                 detail="Failed to process downloaded data into a valid dataset.",
             ) from e
         except historical_stream.NotStreamable as e:
-            logger.info(
-                "Historical artifact is not streamable (%s); using the in-memory path", e
-            )
-            return None
+            logger.error("The recorded deaths are refused: the file is not in the form the "
+                         "streaming reader takes (%s)", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to process downloaded data into a valid dataset.",
+            ) from e
         except HTTPException:
-            raise  # the plausibility refusal above — not something to fall back from
-        except Exception as e:  # noqa: BLE001 — an optimisation must never fail the request
-            logger.warning(
-                "Streamed historical ingest failed (%s); falling back to the in-memory path",
-                e, exc_info=True,
-            )
-            return None
+            raise
+        except Exception as e:
+            # Not a verdict on the file: a full disk, a slot that could not be adopted or read
+            # back, or a defect here ends up in this branch too.
+            logger.error("The recorded deaths could not be loaded: reading the file failed (%s)", e, exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to process downloaded data into a valid dataset.",
+            ) from e
         finally:
+            self._file_cache.pop(file_id, None)
             if staging is not None:
                 self._disk_cache.discard_staging(staging)
 
@@ -774,29 +636,30 @@ class DatasetService:
         Deliberately does **not** repopulate the warm in-memory cache: every request re-evaluates the
         newest run (decision (i), ADR-033 §2), so recovery is picked up immediately and the fallback
         never becomes sticky. That is why the dataset is *returned* rather than left in the cache
-        for the caller to find (C-356). A failed ingest discards only its staging dir (§4.6), so the
+        for the caller to find. A failed ingest discards only its staging dir (§4.6), so the
         last-good value-dir this reads is intact.
         """
         try:
-            # The SLA below bounds this read, not the disk TTL (ADR-033 §6; C-360, #157).
+            # The SLA below bounds this read, not the disk TTL (ADR-033 §6; #157).
             disk = self._disk_cache.read(api_key_hash, category, enforce_ttl=False)
         except Exception as e:  # a corrupt/unreadable last-good must not mask the refusal
             logger.warning("Last-good disk read failed during grace fallback: %s", e)
             disk = None
         # Only a manifested (wire) last-good qualifies — never fall back to a legacy artifact
-        # (that is the C-170 hole S2 closed). No last-good ⇒ fail visible.
+        # (the hole S2 closed: a refused run silently served the legacy artifact). No last-good ⇒
+        # fail visible.
         if disk is None or disk.get("source_kind") != "wire":
             self._forecast_serving_state = {
                 "degraded": True, "reason": reason, "fallback_available": False,
             }
             return None
-        # The operator's C-71 rollback controls bind the fallback as they bind selection. With
+        # The operator's rollback controls (quarantine, approval) bind the fallback as they bind selection. With
         # no other manifest left (NoRun), the slot holds exactly the run that was withdrawn, so
         # without this check quarantining it would re-serve it for the whole SLA (#157 review).
         if _withdrawn_by_operator(disk.get("file_id")):
             logger.error(
                 "Grace fallback refused: last-good run %s is quarantined or not approved "
-                "(C-71); failing visible", disk.get("file_id"),
+                "; failing visible", disk.get("file_id"),
             )
             self._forecast_serving_state = {
                 "degraded": True, "reason": reason, "fallback_available": False,
@@ -833,7 +696,7 @@ class DatasetService:
         }
         # S7 (#252): the served lineage is the last-good manifested run (degraded fallback).
         self._last_forecast_provenance = {**prov, "mode": prov.get("mode", "wire")}
-        self._served_forecast_entry = _served_entry(disk)  # C-282 (#170)
+        self._served_forecast_entry = _served_entry(disk)  # #170
         logger.warning(
             "DEGRADED: newest manifested run refused (%s); serving last-good run %s "
             "(%.1f days old, within %.0f-day SLA) as a bounded grace fallback",
@@ -862,7 +725,7 @@ class DatasetService:
         - ``manifest_known`` False (the lookup failed): we could not determine the identity, so
           serve the cached WIRE run *unverified* — never drop a good entry because the store
           flickered — but within the two bounds the last-good fallback has: not withdrawn by the
-          operator (C-71, readable without the store) and positively within the freshness SLA
+          operator (the rollback controls, readable without the store) and positively within the freshness SLA
           (#158). Historical entries are never manifest-checked and are unaffected.
         - a manifest is present (``wire_identity`` set): the entry must carry that exact fileId.
         - the lookup confirmed NO manifest (``wire_identity`` None, ``manifest_known`` True): a
@@ -879,7 +742,7 @@ class DatasetService:
 
     @staticmethod
     def _legacy_identity_ok(category: str, cache: Dict[str, Any], latest_file_id) -> bool:
-        """C-172: may a cached NON-forecast (historical) entry still be served?
+        """May a cached NON-forecast (historical) entry still be served?
 
         Historical has no manifest to re-key on (`_identity_ok` above governs the wire path), so
         without this an entry was served until TTL even after a newer historical artifact was
@@ -1002,7 +865,7 @@ class DatasetService:
             manifest = wire_reader.parse_run_manifest(
                 self._download_file_bytes(manager, manifest_file_id, current_time)
             )
-            # S5 (#250, ADR-033 §7, C-171): deploy/serve capability gate. Refuse — loudly, before
+            # S5 (#250, ADR-033 §7): deploy/serve capability gate. Refuse — loudly, before
             # assembling ~GBs — a run whose declared wire-contract dialect this build cannot render,
             # rather than serve it in a degraded/old schema. `Refused` → 503 (S2) or last-good grace
             # (S4); never a silent degraded serve. Cheap: knowable from the manifest alone.
@@ -1016,7 +879,7 @@ class DatasetService:
                     ),
                     file_id=manifest_file_id,
                 )
-            # C-234 (#166): an artifact the manifest pins no sha256 for cannot be verified, so the
+            # #166: an artifact the manifest pins no sha256 for cannot be verified, so the
             # run is refused. Cheap, like the gate above: knowable from the manifest alone, so it
             # is refused before ~GBs are fetched. `verify_content_hash` also refuses an absent
             # hash, should one ever reach it.
@@ -1157,7 +1020,7 @@ class DatasetService:
             if staging is not None:
                 self._disk_cache.discard_staging(staging)
 
-        # Success. The run is persisted to disk (restart survival, C-66) and served mmap'd — no
+        # Success. The run is persisted to disk (restart survival) and served mmap'd — no
         # whole-run dataset is ever held in RAM (S6b-2 dissolves the §4.6 ingest wall).
         cache["data"] = dataset.dataframe
         cache["file_id"] = manifest_file_id
@@ -1165,7 +1028,7 @@ class DatasetService:
         cache["dataset"] = dataset
         cache["source_kind"] = "wire"  # S5 (#207): powers the §4.4 zero-manifest guard
         cache["provenance"] = provenance
-        cache["served_entry"] = _served_entry(disk)  # C-282 (#170): the read-back slot's meta
+        cache["served_entry"] = _served_entry(disk)  # #170: the read-back slot's meta
         logger.info(
             f"Served manifested wire run {manifest.run_id!r}: {len(dataset.dataframe)} rows, "
             f"targets={dataset.targets}"

@@ -17,8 +17,3 @@ def month_id_to_date(month_id: int) -> str:
     month = (month_id - 1) % 12 + 1
     return f"{year}-{month:02d}"
 
-
-def month_id_range(start_year: int, start_month: int, end_year: int, end_month: int) -> list[int]:
-    start = date_to_month_id(start_year, start_month)
-    end = date_to_month_id(end_year, end_month)
-    return list(range(start, end + 1))

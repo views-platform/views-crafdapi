@@ -24,6 +24,15 @@ Pure names: no pandas, no numpy, safe to import from anywhere. Served names carr
 
 from __future__ import annotations
 
+# Where a served file came from (ADR-046 §1): the bulk files' response headers, and the slice's
+# field for the forecast's first month. Spelled here once; the service, the client, the smoke test
+# and the notebooks import them. The tests and the documents spell them out on purpose, so an
+# accidental rename fails loudly.
+RUN_HEADER = "X-Forecast-Run"
+FIRST_MONTH_HEADER = "X-Forecast-First-Month"
+LAST_RECORDED_MONTH_HEADER = "X-History-Last-Month"
+FIRST_MONTH_FIELD = "forecast_first_month"
+
 # The exceedance thresholds: the edges of the bins VIEWS scores monthly forecasts with in its
 # Prediction Challenge (Hegre, Vesco, Colaresi et al. 2025, JPR). 0 gives the chance of any deaths.
 EXCEEDANCE_THRESHOLDS: tuple[int, ...] = (0, 25, 100, 500, 1000)

@@ -2,8 +2,8 @@
 
 Persists the dataset's **value** (the `(N,S)` frame store + geo table + index + manifest,
 via `ForecastDataset.to_value`/`from_value`), NOT a pickled object — so there is no
-`pickle.load` on the cache read path (register C-149) and the cache version no longer
-churns with the class signature (C-138). Extracted from CrafdApiManager (C-36).
+`pickle.load` on the cache read path and the cache version no longer
+churns with the class signature. Extracted from CrafdApiManager.
 """
 
 import hashlib
@@ -28,10 +28,10 @@ from views_crafdapi.version import installed_version
 logger = logging.getLogger(__name__)
 
 # S6a (#208): `source_kind` + `provenance` round-trip so a disk-served forecast keeps its kind
-# (the §4.4 zero-manifest guard) and its C-86 lineage. Listing them here also auto-bumps
+# (the §4.4 zero-manifest guard) and its lineage. Listing them here also auto-bumps
 # CACHE_SCHEMA_VERSION (see _derive_cache_schema_version), invalidating pre-S6 caches on read.
 _META_FIELDS = ("columns", "file_id", "provenance", "rows", "source_kind", "timestamp", "ttl_days")
-# C-282 (#170): `written_by` names the build that wrote the slot, so /health can say whether the
+# #170: `written_by` names the build that wrote the slot, so /health can say whether the
 # entry being served was produced by the code now running. Deliberately NOT in the fingerprint:
 # `read` tolerates its absence (a slot from an older build reads as written_by None), and
 # bumping the schema would delete every slot on deploy — the last-good copy included.
@@ -48,7 +48,7 @@ def _derive_cache_schema_version() -> int:
 
     Depends on the stable `data.value_format` leaf, not the volatile `ForecastDataset`
     module (the S11 SDP-inversion fix). Decoupled from `ForecastDataset.__init__`'s
-    signature (the C-138 fix): a class rename/refactor no longer invalidates the cache —
+    signature: a class rename/refactor no longer invalidates the cache —
     only an actual change to the meta layout or the persisted value format does.
     """
     from views_crafdapi.data.value_format import _VALUE_SCHEMA_VERSION
@@ -75,6 +75,7 @@ class CrafdDiskCacheManager:
         self._cache_dir = cache_dir
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._ttl_seconds = ttl_seconds
+        self._one_process_lock: Optional[filelock.FileLock] = None   # taken by sweep_scratch
         self._salt_cache: Optional[bytes] = None
         # Resolve the partition salt once, at construction (startup), so _partition() stays a pure,
         # non-raising computation on the per-request serve path (#341 review, finding 1).
@@ -127,6 +128,8 @@ class CrafdDiskCacheManager:
         key-hashes -> distinct labels."""
         return hmac.new(self._salt(), api_key_hash.encode(), hashlib.sha256).hexdigest()[:16]
 
+    _ONE_PROCESS_LOCK = ".one_process.lock"   # held by the process that swept at start (#243)
+
     # ADR-048: each kind of data has two slots. The newest slot holds the delivery as last
     # downloaded; the served slot holds the delivery partners are getting, and changes only when
     # the loader hands a delivery over (keep_as_served). Both share one lock.
@@ -154,7 +157,7 @@ class CrafdDiskCacheManager:
         """Read a dataset reconstructed from its disk-cached value: the newest slot, or with
         ``served=True`` the served slot (ADR-048).
 
-        An entry older than the TTL is a **miss, not a deletion** (C-360, #157). The slot is the
+        An entry older than the TTL is a **miss, not a deletion** (#157). The slot is the
         only copy of the last-good run, and the last-good fallback is bounded by the freshness SLA
         (ADR-033 §6), not by this TTL — so it reads with ``enforce_ttl=False``. Deleting on expiry
         silently cut its 45-day window to the 24.5-day TTL in two ways: the fallback's own read
@@ -168,7 +171,7 @@ class CrafdDiskCacheManager:
             Dict with 'dataset', 'file_id', 'timestamp', 'source_kind', 'provenance' and
             'written_by' (the version of the build that wrote the slot), or None on a miss:
             absent, expired, lock contention, or a slot that cannot be loaded (logged at error,
-            e.g. C-261).
+            e.g. a geo table written by an older schema).
         """
         from views_crafdapi.data.handlers import ForecastDataset
 
@@ -217,7 +220,7 @@ class CrafdDiskCacheManager:
                 # of the dataset keep it.
                 dataset.source_file_id = meta.get("file_id")
 
-            # C-277 (#168): the bytes passed C-72 when they were written; nothing since has
+            # #168: the bytes passed the plausibility checks when they were written; nothing since has
             # checked they still do. Re-run the same gate, so a disk read can never serve what
             # ingest would refuse. Every caller inherits it, including the last-good fallback
             # (which then answers 503) and the post-adopt read-backs. Outside the lock: the scan
@@ -230,7 +233,7 @@ class CrafdDiskCacheManager:
                 dataset.validate_metadata_plausibility()
             except ValueError as e:
                 logger.error(
-                    "Disk cache slot %s fails the C-72 plausibility gate; refusing it "
+                    "Disk cache slot %s fails the plausibility gate; refusing it "
                     "(kept for inspection): %s",
                     category, e,
                 )
@@ -256,7 +259,7 @@ class CrafdDiskCacheManager:
                            category)
             return None
         except Exception as e:
-            # A slot that exists but cannot be loaded (corrupt, or an old-schema geo table, C-261)
+            # A slot that exists but cannot be loaded (corrupt, or an old-schema geo table)
             # is a miss: the normal tier rebuilds from source; the last-good fallback answers 503.
             # Logged at error with the traceback: it is never expected.
             logger.error("Disk cache slot %s is unloadable, treating as a miss: %s",
@@ -268,7 +271,7 @@ class CrafdDiskCacheManager:
         """Write a dataset's VALUE to disk cache (no pickle).
 
         S6a (#208): ``source_kind`` ("wire"/"legacy") and ``provenance`` round-trip through the
-        meta so a disk-served forecast restores the §4.4 cache-identity kind and its C-86 lineage.
+        meta so a disk-served forecast restores the §4.4 cache-identity kind and its lineage.
 
         Returns:
             True if successful, False otherwise.
@@ -287,7 +290,7 @@ class CrafdDiskCacheManager:
                 if tmp_dir.exists():
                     shutil.rmtree(tmp_dir)
                 dataset.to_value(tmp_dir)
-                # C-361 (#157): drop the old meta BEFORE the old data, so a kill anywhere below
+                # #157: drop the old meta BEFORE the old data, so a kill anywhere below
                 # leaves "no meta" (a miss), never the new arrays under the previous run's identity.
                 meta_path.unlink(missing_ok=True)
                 if value_dir.exists():
@@ -341,7 +344,7 @@ class CrafdDiskCacheManager:
                 if tmp_dir.exists():
                     shutil.rmtree(tmp_dir)
                 shutil.copytree(value_dir, tmp_dir, copy_function=os.link)
-                served_meta.unlink(missing_ok=True)   # C-361: the meta goes before the data
+                served_meta.unlink(missing_ok=True)   # the meta goes before the data
                 if served_dir.exists():
                     shutil.rmtree(served_dir)
                 os.replace(tmp_dir, served_dir)
@@ -369,6 +372,41 @@ class CrafdDiskCacheManager:
                               self._value_dir(api_key_hash, category, self.SERVED))
         except Exception as e:
             logger.error("Could not remove the served %s: %r", category, e)
+
+    def sweep_scratch(self) -> int:
+        """Remove what a killed load left in the cache folder: every entry whose name ends in
+        `.tmp` (staging folders, half-written slots, half-written meta files, a half-written
+        salt). Call it once, when the service starts and before the first load: nothing of this
+        process is being written then. A forecast's staging folder is tens of gigabytes; without
+        this each kill during a load leaves one behind for good (#243).
+
+        Another process may be writing in the same folder (a second service started by hand), and
+        its scratch entries look the same. So the sweep first takes a lock on the folder, held
+        for as long as this object lives; if another process holds it, nothing is removed and an
+        error says so. Returns how many entries are really gone; what could not be removed is
+        logged as an error."""
+        if self._one_process_lock is None:
+            lock = filelock.FileLock(self._cache_dir / self._ONE_PROCESS_LOCK)
+            try:
+                lock.acquire(timeout=0)
+            except filelock.Timeout:
+                logger.error("Another process uses the dataset cache %s: its scratch entries are left "
+                             "alone, and so are any a killed load left behind", self._cache_dir)
+                return 0
+            self._one_process_lock = lock
+        removed, remaining = 0, []
+        for entry in self._cache_dir.glob("*.tmp"):
+            self._cleanup(entry)
+            if entry.exists():
+                remaining.append(entry.name)
+            else:
+                removed += 1
+        if removed:
+            logger.warning("Removed %d scratch entries a stopped load left in the dataset cache", removed)
+        if remaining:
+            logger.error("%d scratch entries in the dataset cache could not be removed: %s",
+                         len(remaining), sorted(remaining)[:10])
+        return removed
 
     def staging_dir(self, api_key_hash: str, category: str) -> Path:
         """S6b-2 (#208): a same-filesystem staging dir the wire assembler writes into, so
@@ -398,7 +436,7 @@ class CrafdDiskCacheManager:
             lock = filelock.FileLock(lock_path, timeout=30)
             with lock:
                 self._cleanup_legacy_label(api_key_hash, category)
-                meta_path.unlink(missing_ok=True)  # C-361: before the data — see `write`
+                meta_path.unlink(missing_ok=True)  # before the data — see `write`
                 if value_dir.exists():
                     shutil.rmtree(value_dir)
                 os.replace(value_dir_src, value_dir)  # atomic (same filesystem)

@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from views_crafdapi import data_checks
+from views_crafdapi import client, data_checks
 
 NOTEBOOK = Path(__file__).parent.parent / "notebooks" / "07_is_the_data_current.ipynb"
 MADE_IN = "2026-11"
@@ -51,6 +51,8 @@ def _run(health=None, country=None, made_in=MADE_IN, today=TODAY, expected_run=N
     namespace = {name: getattr(data_checks, name) for name in (
         "DataCheckError", "check_forecast_age", "check_forecast_month_fits_its_date", "check_history_file",
         "check_horizon", "check_months", "check_newest_delivery_served")}
+    namespace.update(FIRST_MONTH_HEADER=client.FIRST_MONTH_HEADER,          # as the notebook's import cell
+                     LAST_RECORDED_MONTH_HEADER=client.LAST_RECORDED_MONTH_HEADER)
     namespace.update(health=health or _health(), country=forecast, country_history=history,
                      history_source={"X-History-Last-Month": history_last_month or history["month"].max()},
                      MADE_IN=made_in, TODAY=today, EXPECTED_RUN=expected_run, EXPECTED_MONTHS=expected_months)

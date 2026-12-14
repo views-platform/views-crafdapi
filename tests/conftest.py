@@ -81,6 +81,48 @@ def parquet_bytes():
     return buf.getvalue()
 
 
+HISTORY_TARGETS = ["lr_ged_sb", "lr_ged_ns", "lr_ged_os"]
+
+
+def make_history_bytes(n_months=4, n_cells=6, drop_row=None, first_month=600) -> bytes:
+    """A recorded-deaths file in the form views-datafactory delivers it, as parquet bytes: one row
+    per cell and month, every month holding every cell, sorted by month then cell, one number per
+    type of violence, and the cell's place columns. The service reads such a file a row group at
+    a time and takes no other form (#435). `drop_row` leaves one row out, so the grid has a hole."""
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(7)
+    rows = n_months * n_cells
+    data = {
+        "month_id": np.repeat(np.arange(first_month, first_month + n_months), n_cells),
+        "priogrid_id": np.tile(np.arange(100, 100 + n_cells), n_months),
+        "pg_xcoord": np.tile(np.linspace(-10, 10, n_cells), n_months),
+        "pg_ycoord": np.tile(np.linspace(-5, 5, n_cells), n_months),
+        "country_iso_a3": np.array(["AAA", "BBB"] * (rows // 2 + 1))[:rows],
+        "admin1_gaul1_code": np.tile(np.arange(n_cells, dtype=float), n_months),
+        "admin1_gaul1_name": np.array([f"R{i}" for i in range(n_cells)] * n_months),
+        "admin1_gaul0_code": np.tile(np.arange(n_cells, dtype=float) * 10, n_months),
+        "admin1_gaul0_name": np.array([f"P{i}" for i in range(n_cells)] * n_months),
+        "admin2_gaul2_code": np.tile(np.arange(n_cells, dtype=float) * 100, n_months),
+        "admin2_gaul2_name": np.array([f"D{i}" for i in range(n_cells)] * n_months),
+    }
+    for target in HISTORY_TARGETS:
+        data[target] = rng.gamma(2.0, 30.0, rows)
+    df = pd.DataFrame(data)
+    if drop_row is not None:
+        df = df.drop(index=drop_row).reset_index(drop=True)
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False)
+    return buf.getvalue()
+
+
+@pytest.fixture
+def history_bytes():
+    """A recorded-deaths file the service can read (4 months of 6 cells)."""
+    return make_history_bytes()
+
+
 def new_tmp_file(suffix: str) -> str:
     """A new, empty temporary file, created safely; the caller deletes it.
 
@@ -113,3 +155,15 @@ def gate_off():
     from views_crafdapi.gate.checks import ALL_CHECKS
     return Settings({check.__name__: {"disabled": "a test's stand-in delivery, not a real one"}
                      for check in ALL_CHECKS})
+
+
+def store_stand_in():
+    """A stand-in for the Appwrite store that accepts only what the real class has: a call to a
+    method `PredictionStoreManager` does not have, or with arguments it would not take, fails the
+    test. A bare `MagicMock` accepts anything, so a renamed store method left every test green
+    while production would have failed on every load (#434)."""
+    from unittest.mock import create_autospec
+
+    from views_crafdapi.managers.prediction import PredictionStoreManager
+
+    return create_autospec(PredictionStoreManager, instance=True)

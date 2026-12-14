@@ -202,7 +202,6 @@ manager._dataframe_cache = {}
   - `tests/test_api_endpoints.py` — endpoint routing, HTTP status codes, response format for all dynamic routes; `TestTheRouteList` pins the exact route list (#207).
   - `tests/test_cache_bounds.py` — LRU/TTL eviction behavior, cache size limits.
   - `tests/test_disk_cache_versioning.py` — schema version embed and mismatch detection.
-  - `tests/test_format_cascade.py` — format auto-detection pipeline including parquet magic-bytes guard (C-52).
   - `tests/test_cache_isolation.py` — per-API-key cache isolation, hash contract, eviction safety (C-58).
   - `tests/test_staleness_detection.py` — prediction staleness detection, advisory semantics, non-blocking guarantee (C-50).
   - `tests/test_integration_http.py` — ASGI integration tests via `httpx.AsyncClient`.

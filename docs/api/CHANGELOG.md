@@ -3,6 +3,17 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## 2026-12-14 (release 0.13.0): the forecast's first month has an accurate name
+
+- **Renamed:** the bulk-file header `X-Forecast-Made-In` is now `X-Forecast-First-Month`, and the
+  slice field `forecast_made_in` is now `forecast_first_month`. The value is unchanged: the first
+  month the forecast covers. The old name was wrong for a run made before the 20th of a month,
+  which starts in the month before. The Python client and the notebooks read the new name.
+- **Recorded deaths that arrive in a form the service cannot read are not served.** The
+  forecast is then served without them, as when they are missing: only the recorded-deaths files
+  and slices of past months answer `503`. Beside an unchanged forecast, the recorded deaths
+  served before stay served.
+
 ## 2026-12-14 (release 0.12.0): the last good forecast survives a restart
 
 - **A forecast that fails the checks no longer interrupts service at a restart.** The forecast

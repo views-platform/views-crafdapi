@@ -22,7 +22,6 @@ This is a consolidated, brief contract for the package; the facade contract is `
 
 ## `geography/` — the GAUL metadata the leaf cannot carry (RETAINED)
 - **`metadata_table.LEVELS` / `LEVEL_METADATA_COLUMNS` / `resolve_level_cells(...)`** — the admin-level vocabulary + cell→level resolution. Identity grounded in `views-postprocessing/unfao/gaul_schema.py`; country = GAUL admin-0, not M49 (ADR-025).
-- **`level_mapping.build_cell_to_unit_mapping(geo, level_col)`** — the injected `(time, priogrid)→unit` map for the leaf (ADR-014); string codes factorized to integer units. *One reason: the GAUL/admin scheme.*
 
 ## `aggregate/` — joint-sampling roll-up (C-70)
 - **`cross_level.elementwise_sum(arrays)`** — faoapi's joint-sum primitive (currently wired into serving). **`aggregate_via_leaf(values, time, unit, map_keys, map_vals, target_level)`** — the views-frames-native path (`aggregate_distributions_arrays`), parity-proven equal to the primitive; adopted in serving at Phase 4b. *One reason: the aggregation mechanics.* `HDI(Σ) ≠ Σ HDI`.

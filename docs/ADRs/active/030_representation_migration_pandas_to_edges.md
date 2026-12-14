@@ -299,7 +299,8 @@ equivalent if file order already *is* `sort_index()` order and the grid is alrea
 otherwise the constructor's sort and dense-fill are real work. The producer's artifact satisfies
 both (439 months x 64,742 cells, month-ascending, cell-ascending within each month, the identical
 cell vector every month), but `stream_to_value` verifies it per row group and raises
-`NotStreamable` on any violation, and the service falls back to the unchanged in-memory path. A
+`NotStreamable` on any violation. (Until 2026-12-14 the service then fell back to the in-memory
+path; since #435 it refuses the file, because reading it whole needs about 12 GB.) A
 wrong row order here would move served numbers with no error anywhere, so it is the one thing not
 taken on trust.
 

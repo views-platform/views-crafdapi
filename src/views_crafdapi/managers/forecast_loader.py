@@ -31,6 +31,7 @@ from views_crafdapi.forecast.serialize.bulk_file import write_bulk_file
 from views_crafdapi.gate import Delivery, Gate, Report, Settings
 from views_crafdapi.gate.checks import ALL_CHECKS
 from views_crafdapi.gate.measurements import MeasurementStore, measure
+from views_crafdapi.managers import memory
 from views_crafdapi.managers.dataset_service import _served_entry
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,7 @@ class ForecastLoader:
         self._measurements = measurements
         self._gate_report: Optional[Report] = None   # the last delivery judged, served or not
         self._refused: Optional[tuple] = None        # (delivery ids, retry time) of a refused delivery
+        self._own_memory_peak_mb: Optional[int] = None   # the highest sampled since start (#177)
         self._service = dataset_service
         self._disk_cache = disk_cache
         self._bulk_files = bulk_files
@@ -128,6 +130,35 @@ class ForecastLoader:
         shows it; an error in it means the delivery judged was refused, in whole or its history."""
         return self._gate_report
 
+    def own_memory_peak_mb(self) -> Optional[int]:
+        """The program's own memory at its highest since start, in megabytes: sampled about once
+        a second while a load runs, and at every reading given to `note_own_memory`. None before
+        the first reading, or where the system does not say."""
+        return self._own_memory_peak_mb
+
+    def note_own_memory(self, own_mb: Optional[int]) -> None:
+        """Keep the highest reading of the program's own memory (called by the watch during a
+        load, and by /health with its own reading)."""
+        if own_mb is not None:
+            self._own_memory_peak_mb = max(own_mb, self._own_memory_peak_mb or 0)
+
+    def _note_memory(self, step: str) -> None:
+        """Log the program's own memory after a heavy step of a load, with the highest sampled
+        so far (#177). The line starts with `loader:`, so it is among those read after an
+        install. Never raises: a figure that cannot be read is not worth a failed load."""
+        try:
+            now = memory.read()
+            if now["own_mb"] is None:
+                return
+            self.note_own_memory(now["own_mb"])
+            limit = f"{now['limit_mb'] / 1024:.1f} GB" if now["limit_mb"] else "not known"
+            logger.info("loader: memory after %s: own %.1f GB now, %.1f GB at its highest since start; "
+                        "mapped files %.1f GB; limit %s",
+                        step, now["own_mb"] / 1024, self._own_memory_peak_mb / 1024,
+                        (now["mapped_files_mb"] or 0) / 1024, limit)
+        except Exception as e:
+            logger.warning("loader: memory could not be read after %s: %r", step, e)
+
     def stop(self) -> None:
         """Ask a running load to stop at its next step (at shutdown)."""
         self._stopping.set()
@@ -136,10 +167,15 @@ class ForecastLoader:
         """Load what is new, if anything. Returns True when new data was handed over.
 
         Never raises: a failure is logged, the data already served stays, and the next check
-        tries again.
+        tries again. While it runs, the program's own memory is sampled about once a second, so
+        the highest a load needed is known even when a step gave it back before it ended (#177).
         """
         if self._key is None or self._stopping.is_set():
             return False
+        with memory.Watch(self.note_own_memory):
+            return self._refresh()
+
+    def _refresh(self) -> bool:
         try:
             manager = self._make_manager(self._key)
             delivered = self._delivered_ids(manager)
@@ -147,41 +183,58 @@ class ForecastLoader:
                 # The refused delivery is gone from the store and the served one is the newest
                 # again: /health reports on what is served, not on a delivery no longer offered.
                 self._refused, self._gate_report = None, self._served.gate_report
+                self._failed_at = None
             if self._served is not None and delivered == self._seen and (
                     self._retry_at is None or time.time() < self._retry_at):
                 return False
             if self._refused is not None and delivered == self._refused[0] and time.time() < self._refused[1]:
                 return False   # the gate refused this delivery; judging it again would find the same
             forecast = self._service.get_latest_dataset(manager, self._key, "forecast")
+            self._note_memory("the forecast")
+            history_failed = False
             try:
                 history = self._service.get_latest_dataset(manager, self._key, "historical")
-            except Exception as e:   # the forecast is still served; slices of past months answer 503
+                self._note_memory("the recorded deaths")
+            except Exception as e:   # the forecast is still served; see below for which history
                 logger.error("loader: the recorded deaths could not be loaded: %s", e)
-                history = None
+                history, history_failed = None, True
             (forecast, _), (history, history_provenance) = (self._fresh(forecast, "forecast"),
                                                              self._fresh(history, "historical"))
             if forecast is None or self._stopping.is_set():
                 return False
             run_id = (self._service.served_forecast_provenance() or {}).get("run_id")
             delivery, report = self._judge(forecast, history, run_id, history_provenance)
+            self._note_memory("the gate")
             self._gate_report = report
-            if self._served is None and (report.forecast_refused or report.history_refused):
+            # New recorded deaths that the gate refuses, or that could not be loaded at all, are
+            # treated alike: beside an unchanged forecast, the good ones already served stay.
+            history_unusable = report.history_refused or history_failed
+            if self._served is None and (report.forecast_refused or history_unusable):
                 # After a restart: nothing is served, and the newest delivery is refused. Serve
                 # the delivery kept apart as served instead, if it still passes (ADR-048). A
                 # failure here falls through to the refusal below, so the refused delivery is
                 # still judged again only within the hour.
                 try:
                     if self._serve_the_kept_delivery(forecast, report, delivered):
+                        if history_failed:   # /health: the newest recorded deaths are not in it
+                            self._failed_at = time.time()
                         return True
                 except Exception as e:
                     logger.error("loader: the delivery kept as served could not be served: %r", e)
-            keeps_good_history = (report.history_refused and self._served is not None
+            keeps_good_history = (history_unusable and self._served is not None
                                   and self._served.history is not None
                                   and _same_delivery(forecast, self._served.forecast))
             if report.forecast_refused or keeps_good_history:
-                # Not handed over. For new recorded deaths refused beside an unchanged forecast,
-                # handing over would replace the good recorded deaths served now with none.
+                # Not handed over. For new recorded deaths that are unusable beside an unchanged
+                # forecast, handing over would replace the good ones served now with none.
                 self._refused = (delivered, time.time() + RETRY_SECONDS)
+                if history_failed and not report.forecast_refused:
+                    # Nothing was judged unfit: the newest file could not be loaded. /health says
+                    # so through `forecast_loading`, as for any delivery that failed to load.
+                    self._failed_at = self._failed_at or time.time()
+                    logger.error("loader: the newest recorded deaths could not be loaded; those "
+                                 "served before stay, beside forecast %s", getattr(forecast, "source_file_id", None))
+                    return False
                 self._failed_at = None   # it loaded; it was judged unfit, which /health reports
                 logger.error("loader: the gate refused %s %s; %s",
                              "forecast" if report.forecast_refused else "the recorded deaths beside forecast",
@@ -256,6 +309,7 @@ class ForecastLoader:
         # datasets, and this thread must not (see the module's docstring).
         record = self._measure(delivery if history is not None else replace(delivery, history=None))
         self._build_bulk_files(forecast, history)
+        self._note_memory("the bulk files")
         if self._stopping.is_set():
             return False
         state = dict(self._service.forecast_serving_state() or {})
@@ -406,7 +460,12 @@ class ForecastLoader:
                         logger.error("loader: %s bulk file %s %s not built: %r", kind, level, outcome, e)
 
     async def run(self, minutes: float) -> None:
-        """Check at start, then every `minutes`, in a worker thread. Runs until cancelled."""
+        """Check at start, then every `minutes`, in a worker thread. Runs until cancelled. Before
+        the first check, what a killed load left in the dataset cache is removed (#243)."""
+        try:
+            await asyncio.to_thread(self._disk_cache.sweep_scratch)
+        except Exception as e:   # a clean-up failure never keeps the service from loading
+            logger.error("loader: removing leftover scratch entries failed: %r", e)
         while not self._stopping.is_set():
             await asyncio.to_thread(self.refresh)
             # Wait in short steps, so a stop at shutdown is seen within a second.

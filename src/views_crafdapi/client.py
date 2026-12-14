@@ -12,14 +12,23 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from views_crafdapi.forecast.serialize.schema import (   # the names, spelled once
+    FIRST_MONTH_FIELD,
+    FIRST_MONTH_HEADER,
+    LAST_RECORDED_MONTH_HEADER,
+    RUN_HEADER,
+)
+
+__all__ = ["CrafdApiClient", "FIRST_MONTH_FIELD", "FIRST_MONTH_HEADER", "LAST_RECORDED_MONTH_HEADER", "RUN_HEADER"]
+
 _BUSY = (502, 503, 504)   # a busy server; 503 also while the service loads a new forecast
 _DROPPED = (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
             requests.exceptions.ChunkedEncodingError)
 
 
 # Where a bulk file came from (ADR-046 §1). Each kind of file must carry its own.
-_SOURCE_HEADERS = ("X-Forecast-Run", "X-Forecast-Made-In", "X-History-Last-Month")
-_REQUIRED_HEADER = {"forecast": "X-Forecast-Made-In", "history": "X-History-Last-Month"}
+_SOURCE_HEADERS = (RUN_HEADER, FIRST_MONTH_HEADER, LAST_RECORDED_MONTH_HEADER)
+_REQUIRED_HEADER = {"forecast": FIRST_MONTH_HEADER, "history": LAST_RECORDED_MONTH_HEADER}
 
 
 class CrafdApiClient:
@@ -112,7 +121,7 @@ class CrafdApiClient:
         """Save one bulk file (``GET /bulk/{kind}/{level}/{outcome}``) at ``path`` and return
         where it came from, as the file's headers:
 
-        - ``kind="forecast"``: the forecast months. ``{"X-Forecast-Made-In": "2026-11",
+        - ``kind="forecast"``: the forecast months. ``{"X-Forecast-First-Month": "2026-11",
           "X-Forecast-Run": "..."}`` (the run only when the service knows it).
         - ``kind="history"``: the recorded months. ``{"X-History-Last-Month": "2026-10"}``.
 

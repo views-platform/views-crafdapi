@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pandas as pd
+import sys
+
 import pytest
 
 from views_crafdapi.time import month_id_to_date
@@ -13,7 +15,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock
 
-from tests.conftest import make_fao_df, start_loader
+from tests.conftest import make_fao_df, start_loader, store_stand_in
 from views_crafdapi.managers.api import CrafdApiManager
 from views_crafdapi.managers.appwrite import OperationResult
 from views_crafdapi.data.handlers import ForecastDataset
@@ -71,7 +73,7 @@ def app_client(tmp_path):
     mgr._validate_api_key = MagicMock(return_value=mock_appwrite)
 
     # Override dependencies so they don't hit real Appwrite
-    mock_pm = MagicMock()
+    mock_pm = store_stand_in()
     # S1 (#264): the current manifest identifies the warm forecast entry (fileId "file_002"), so the
     # warm-cache identity check passes and the forecast serves without a wire re-ingest.
     mock_pm.get_latest_manifest.return_value = {
@@ -282,6 +284,101 @@ class TestHealthShowsTheGate:
         client, mgr, _ = app_client
         mgr._loader._gate_report = None
         assert "gate" not in client.get("/health", headers=HEADERS).json()
+
+
+class TestSliceSizeEstimate:
+    """#436: the estimate that decides a 413 before any work, against what the route really
+    sends. Measured on a real delivery (2026-12-14): writing an answer needs 3 times its size
+    in memory (the JSON text, the body, the bytes sent), and the estimate was 6 times the
+    answer's size. So the estimate must never be below 3 times the answer (it would let through
+    what the budget exists to stop), and above 9 times it would refuse far too early."""
+
+    SLICES = [
+        "/slice/grid/sb",                                   # every place, every month
+        "/slice/country/sb",
+        "/slice/admin1/ns",
+        "/slice/grid/sb?columns=sb_mean,sb_p_gt25",         # a column selection
+        "/slice/grid/os?months=2030-01",                    # one forecast month
+    ]
+
+    @pytest.mark.parametrize("route", SLICES)
+    def test_the_estimate_is_between_three_and_nine_times_the_answer(self, app_client, route):
+        client, _, _ = app_client
+        resp = client.get(route, headers=HEADERS)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        n_rows, n_columns = len(body["rows"]), len(body["columns"])
+        assert n_rows > 0
+        estimate = estimate_records_bytes(n_rows, n_columns, 0)
+        sent = len(resp.content)
+        assert 3 * sent <= estimate <= 9 * sent, (
+            f"{route}: estimate {estimate:,} B for an answer of {sent:,} B "
+            f"({estimate / sent:.1f} times; {sent / (n_rows * n_columns):.1f} B per value)")
+
+
+class TestHealthShowsTheProgramsOwnMemory:
+    """#177: reported, never judged; and never the reason /health fails."""
+
+    def test_health_has_the_three_figures(self, app_client, monkeypatch):
+        import views_crafdapi.managers.api as api
+
+        client, mgr, _ = app_client
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 4608, "mapped_files_mb": 18944, "limit_mb": 24576})
+        mgr._loader._own_memory_peak_mb = 6144
+        assert client.get("/health", headers=HEADERS).json()["memory"] == {
+            "own_mb": 4608, "own_peak_mb": 6144, "limit_mb": 24576}
+
+    def test_the_peak_is_never_below_what_health_itself_reads(self, app_client, monkeypatch):
+        """Memory can grow outside a load (a bulk file built for a request); /health's own
+        reading counts towards the highest."""
+        import views_crafdapi.managers.api as api
+
+        client, mgr, _ = app_client
+        mgr._loader._own_memory_peak_mb = 6144
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 9216, "mapped_files_mb": 0, "limit_mb": 24576})
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_peak_mb"] == 9216
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 4096, "mapped_files_mb": 0, "limit_mb": 24576})
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_peak_mb"] == 9216
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+    def test_on_this_machine_the_own_share_is_a_positive_number(self, app_client):
+        client, _, _ = app_client
+        assert client.get("/health", headers=HEADERS).json()["memory"]["own_mb"] > 0
+
+    def test_memory_at_its_limit_does_not_degrade_health(self, app_client, monkeypatch):
+        """Reported, never judged: the monitor's alarm must not hang on a figure nobody has yet
+        set a limit for."""
+        import views_crafdapi.managers.api as api
+
+        client, mgr, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+        monkeypatch.setattr(api.memory, "read",
+                            lambda: {"own_mb": 24576, "mapped_files_mb": 0, "limit_mb": 24576})
+        mgr._loader._own_memory_peak_mb = 30000
+        body = client.get("/health", headers=HEADERS).json()
+        assert body["status"] == "healthy" and body["memory"]["own_peak_mb"] == 30000
+
+    def test_memory_is_reported_before_any_delivery_is_judged(self, app_client):
+        client, mgr, _ = app_client
+        mgr._loader._gate_report = None
+        assert "memory" in client.get("/health", headers=HEADERS).json()
+
+    def test_memory_that_cannot_be_read_does_not_fail_or_degrade_health(self, app_client, monkeypatch):
+        import views_crafdapi.managers.api as api
+
+        client, _, mock_pm = app_client
+        fresh = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        mock_pm.get_latest_provenance.return_value = SimpleNamespace(created_at=fresh)
+
+        def broken():
+            raise RuntimeError("no /proc here")
+        monkeypatch.setattr(api.memory, "read", broken)
+        body = client.get("/health", headers=HEADERS).json()
+        assert body["status"] == "healthy" and body["memory"]["own_mb"] is None
 
 
 class TestHealthAfterAnUnverifiedServe:
@@ -793,7 +890,7 @@ class TestBulkRoute:
         forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
         history, _ = self._read(client, "/bulk/history/admin1/sb")
         assert forecast.headers["X-Forecast-Run"] == "chrome_box_forecasting_20261201_044415"
-        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert forecast.headers["X-Forecast-First-Month"] == month_id_to_date(first)
         assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 1)
         assert "X-Forecast-Run" not in history.headers and "X-History-Last-Month" not in forecast.headers
 
@@ -801,7 +898,7 @@ class TestBulkRoute:
         client, mgr, _ = app_client
         _serve(mgr, provenance=None)
         resp, _ = self._read(client, "/bulk/forecast/admin1/sb")
-        assert "X-Forecast-Run" not in resp.headers and "X-Forecast-Made-In" in resp.headers
+        assert "X-Forecast-Run" not in resp.headers and "X-Forecast-First-Month" in resp.headers
 
     @pytest.mark.parametrize("path,named", [
         ("/bulk/both/admin1/sb", "Kinds: forecast, history"),
@@ -929,7 +1026,7 @@ class TestBulkRoute:
         _serve(mgr, history=older)
         forecast, _ = self._read(client, "/bulk/forecast/admin1/sb")
         history, _ = self._read(client, "/bulk/history/admin1/sb")
-        assert forecast.headers["X-Forecast-Made-In"] == month_id_to_date(first)
+        assert forecast.headers["X-Forecast-First-Month"] == month_id_to_date(first)
         assert history.headers["X-History-Last-Month"] == month_id_to_date(first - 2)
 
     def test_a_history_without_the_outcome_is_404_naming_what_it_holds(self, app_client):
@@ -1211,6 +1308,25 @@ class TestARevokedKeyIsRefusedOnItsNextRequest:
         _, mgr, _ = app_client
         assert mgr._valid_keys.ttl == 60
 
+    def test_the_key_memory_runs_on_the_real_clock(self, app_client):
+        """A memory whose clock stands still never forgets: a revoked key would stay accepted."""
+        import time
+
+        _, mgr, _ = app_client
+        assert abs(mgr._valid_keys.timer() - time.monotonic()) < 5
+
+    @pytest.mark.parametrize("route", ROUTES)
+    def test_a_revoked_key_is_refused_once_the_minute_has_passed_and_not_before(self, app_client, route):
+        """Nothing is cleared by hand: the memory itself must let the key go when its time is up."""
+        client, mgr, _ = app_client
+        assert client.get(route, headers=HEADERS).status_code == 200            # checked, remembered
+        mgr._validate_api_key.side_effect = HTTPException(status_code=401, detail="refused")
+        memory = mgr._valid_keys
+        memory.expire(memory.timer() + memory.ttl - 1)                          # 59 s later
+        assert client.get(route, headers=HEADERS).status_code == 200
+        memory.expire(memory.timer() + memory.ttl + 1)                          # 61 s later
+        assert client.get(route, headers=HEADERS).status_code == 401
+
     def test_a_store_that_cannot_be_asked_about_the_key_is_503_not_401(self, app_client):
         client, mgr, _ = app_client
         mgr._valid_keys.clear()
@@ -1416,12 +1532,12 @@ class TestTheMonthTheForecastWasMadeIn:
     def test_a_slice_names_it(self, app_client):
         client, _, _ = app_client
         body = client.get("/slice/admin1/sb", params={"months": "2030-01"}, headers=HEADERS).json()
-        assert body["forecast_made_in"] == "2029-12"
+        assert body["forecast_first_month"] == "2029-12"
 
     def test_a_bulk_file_names_it_in_a_header(self, app_client):
         client, _, _ = app_client
         resp = client.get("/bulk/forecast/admin1/sb", headers=HEADERS)
-        assert resp.headers["X-Forecast-Made-In"] == "2029-12"
+        assert resp.headers["X-Forecast-First-Month"] == "2029-12"
 
 
 class TestHealthSaysWhatIsLoaded:
