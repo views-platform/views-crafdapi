@@ -406,7 +406,12 @@ class ForecastLoader:
                         logger.error("loader: %s bulk file %s %s not built: %r", kind, level, outcome, e)
 
     async def run(self, minutes: float) -> None:
-        """Check at start, then every `minutes`, in a worker thread. Runs until cancelled."""
+        """Check at start, then every `minutes`, in a worker thread. Runs until cancelled. Before
+        the first check, what a killed load left in the dataset cache is removed (#243)."""
+        try:
+            await asyncio.to_thread(self._disk_cache.sweep_scratch)
+        except Exception as e:   # a clean-up failure never keeps the service from loading
+            logger.error("loader: removing leftover scratch entries failed: %r", e)
         while not self._stopping.is_set():
             await asyncio.to_thread(self.refresh)
             # Wait in short steps, so a stop at shutdown is seen within a second.

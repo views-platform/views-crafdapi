@@ -208,3 +208,82 @@ def test_an_implausible_slot_is_never_served_and_is_kept(tmp_path, caplog, corru
                and "plausibility gate" in r.getMessage() and "kept for inspection" in r.getMessage()
                for r in caplog.records)
     assert value_dir.exists() and mgr._meta_path("k", "forecast").exists()
+
+
+# --- #243: what a killed load leaves behind is removed at start --------------------------------
+
+def _cache_with_a_served_forecast(tmp_path):
+    from tests.conftest import make_fao_df
+    from views_crafdapi.data.handlers import ForecastDataset
+    from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
+
+    cache = CrafdDiskCacheManager(tmp_path)
+    dataset = ForecastDataset(make_fao_df(targets=("pred_lr_ged_sb",)))
+    assert cache.write("k" * 16, "forecast", dataset, "fc1")
+    assert cache.keep_as_served("k" * 16, "forecast", "fc1")
+    return cache
+
+
+def _leave_scratch(cache, tmp_path):
+    """What kills at four different moments of a load leave behind."""
+    killed = cache.staging_dir("k" * 16, "forecast")              # while assembling
+    (killed / "values.npy").write_bytes(b"x" * 10)
+    (tmp_path / "abc_forecast_value.tmp").mkdir()                 # while writing a slot
+    (tmp_path / "abc_forecast_served_value.tmp").mkdir()          # while keeping the served one
+    (tmp_path / "abc_forecast_meta.json.tmp").write_text("{")     # while writing a meta file
+    return 4
+
+
+def test_the_sweep_removes_exactly_the_scratch_entries(tmp_path):
+    cache = _cache_with_a_served_forecast(tmp_path)
+    (tmp_path / "abc_forecast.lock").write_text("")               # a slot's lock file: must stay
+    kept = sorted(p.name for p in tmp_path.iterdir())             # slots, metas, salt, lock
+    assert any(name.endswith(".lock") for name in kept) and ".partition_salt" in kept
+
+    left_behind = _leave_scratch(cache, tmp_path)
+    assert cache.sweep_scratch() == left_behind
+    left = sorted(p.name for p in tmp_path.iterdir() if p.name != cache._ONE_PROCESS_LOCK)
+    assert left == kept
+    assert cache.read("k" * 16, "forecast", enforce_ttl=False)["file_id"] == "fc1"
+    assert cache.read("k" * 16, "forecast", enforce_ttl=False, served=True)["file_id"] == "fc1"
+    assert cache.sweep_scratch() == 0
+
+
+def test_building_a_cache_object_removes_nothing(tmp_path):
+    """Only the sweep at start removes scratch entries: a second object on the same folder, built
+    while a load runs, must not take that load's staging folder."""
+    from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
+
+    cache = _cache_with_a_served_forecast(tmp_path)
+    _leave_scratch(cache, tmp_path)
+    CrafdDiskCacheManager(tmp_path)
+    assert len(list(tmp_path.glob("*.tmp"))) == 4
+
+
+def test_a_second_user_of_the_folder_removes_nothing(tmp_path, caplog):
+    """Another process's scratch entries look like leftovers. Whoever swept first holds the
+    folder; a second sweep, by another object, leaves everything and says why."""
+    from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
+
+    first = _cache_with_a_served_forecast(tmp_path)
+    assert first.sweep_scratch() == 0                             # takes the folder
+    _leave_scratch(first, tmp_path)                               # the first one's load in flight
+    with caplog.at_level("ERROR"):
+        assert CrafdDiskCacheManager(tmp_path).sweep_scratch() == 0
+    assert len(list(tmp_path.glob("*.tmp"))) == 4
+    assert "Another process uses the dataset cache" in caplog.text
+
+
+def test_an_entry_that_cannot_be_removed_is_not_counted_and_is_named(tmp_path, monkeypatch, caplog):
+    from views_crafdapi.managers.disk_cache import CrafdDiskCacheManager
+
+    cache = _cache_with_a_served_forecast(tmp_path)
+    _leave_scratch(cache, tmp_path)
+    stubborn = "abc_forecast_value.tmp"
+    cleanup = CrafdDiskCacheManager._cleanup
+    monkeypatch.setattr(CrafdDiskCacheManager, "_cleanup",
+                        staticmethod(lambda *paths: cleanup(*[p for p in paths if p.name != stubborn])))
+    with caplog.at_level("ERROR"):
+        assert cache.sweep_scratch() == 3
+    assert (tmp_path / stubborn).exists()
+    assert "1 scratch entries in the dataset cache could not be removed" in caplog.text and stubborn in caplog.text

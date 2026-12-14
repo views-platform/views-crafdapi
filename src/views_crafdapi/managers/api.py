@@ -391,8 +391,8 @@ class CrafdApiManager:
             # systemd stops it) the process then ends at once: uvicorn sends the signal to itself
             # again once it has finished, and the thread dies in the middle of its step. Bulk files
             # are written under a temporary name, so none is left half-written; the loader's sweep
-            # removes old temporary files (BulkFiles.remove_other_deliveries), and #243 tracks the
-            # cache's staging folders.
+            # removes old temporary files (BulkFiles.remove_other_deliveries), and the dataset
+            # cache's staging folders are removed at the next start (sweep_scratch, #243).
             logger.warning("CRAF'd API is shutting down; the forecast load did not stop within %s "
                            "seconds, so the caches are left to it", self._STOP_WAIT_SECONDS)
             return
