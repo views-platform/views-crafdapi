@@ -44,7 +44,7 @@ class StalenessResult:
     threshold_hours: float
 
 
-# The budget above which the slice refuses (C-284), applied to two estimates made before any
+# The budget above which the slice refuses, applied to two estimates made before any
 # work: the JSON answer (rows x columns, `estimate_records_bytes`) and the work (the cell-months
 # read, with every forecast draw, at 8 bytes each). A country is one row of answer and hundreds
 # of cells of work, so the answer alone would admit requests that cost gigabytes.
@@ -324,7 +324,7 @@ class CrafdApiManager:
         validated_env = _validate_appwrite_env()
 
         self._staleness_threshold_hours = 24.0
-        self._forecast_freshness_sla_days = freshness.freshness_sla_days()  # S3 (#246, C-50)
+        self._forecast_freshness_sla_days = freshness.freshness_sla_days()  # S3 (#246)
         self._init_caches()
 
         self._disk_cache_root = self._model_path.cache / "datasets"
@@ -429,7 +429,7 @@ class CrafdApiManager:
         instance._config_hyperparameters = config.get("hyperparameters")
         instance._config_meta = config.get("meta")
         instance._staleness_threshold_hours = float(config.get("staleness_threshold_hours", 24.0))
-        instance._forecast_freshness_sla_days = freshness.freshness_sla_days()  # S3 (#246, C-50)
+        instance._forecast_freshness_sla_days = freshness.freshness_sla_days()  # S3 (#246)
         instance._init_caches()
 
         if cache_dir is None:
@@ -535,7 +535,7 @@ class CrafdApiManager:
             validation_result = manager.list_buckets(limit=1)
             if not validation_result.success:
                 status = validation_result.status
-                # The store's own wording stays in the log, not the response (C-264).
+                # The store's own wording stays in the log, not the response.
                 logger.warning("API key validation failed (status=%s): %s",
                                status, validation_result.error)
                 if status in (401, 403):
@@ -549,7 +549,7 @@ class CrafdApiManager:
 
         except ValueError as e:
             # A deployment error (e.g. missing APPWRITE_* variables): its detail is for the
-            # operator's log, not for whoever sent the request (C-264).
+            # operator's log, not for whoever sent the request.
             logger.critical("API key validation could not be configured: %s", e)
             raise HTTPException(status_code=500, detail="Server configuration error") from e
         except HTTPException:
@@ -704,8 +704,8 @@ class CrafdApiManager:
         # Historical data endpoints
         # `/data/{category}/latest` was RETIRED here (2026-08-24). It answered HTTP 200 with rows
         # carrying no values — the ADR-030 §5 store migration moved samples and scalars out of
-        # `.dataframe`, and the handlers served that index-only frame directly (register C-232,
-        # Tier 1, open since 2026-08-10). Measured live before removal: 88,357,820 bytes in 9.04 s
+        # `.dataframe`, and the handlers served that index-only frame directly (open since
+        # 2026-08-10). Measured live before removal: 88,357,820 bytes in 9.04 s
         # for `/data/forecast/latest`, every row carrying only `month_id` and `priogrid_id`.
         #
         # Retired rather than bounded because the fix and the defect pointed the same way: nothing
@@ -774,7 +774,7 @@ class CrafdApiManager:
         # time. A plain `def` would run slices side by side in worker threads, on shallow copies
         # of one dataset that share pandas index objects; the first concurrent use of a freshly
         # loaded index then reads a half-built lookup table (measured: 8 wrong answers in 30).
-        # The cost is that /ping and /health wait while a slice is computed (register C-285).
+        # The cost is that /ping and /health wait while a slice is computed.
         @self.app.get("/slice/{level}/{outcome}")
         async def get_slice(
             request: Request,
@@ -840,7 +840,7 @@ class CrafdApiManager:
                             ),
                         )
 
-                # Decide before computing (C-284), on two sizes that follow from the request:
+                # Decide before computing, on two sizes that follow from the request:
                 # the answer (rows x columns), and the work (the cell-months read, with every
                 # draw of the forecast). A country is one row of answer and hundreds of cells
                 # of work, so the answer alone would admit requests that cost gigabytes.
@@ -886,7 +886,7 @@ class CrafdApiManager:
             manager: AppWriteFileManager = Depends(self._get_appwrite_manager),
             prediction_manager: PredictionStoreManager = Depends(self._get_prediction_manager),
         ):
-            """Health check: Appwrite connectivity + forecast freshness (S3/#246, C-50).
+            """Health check: Appwrite connectivity + forecast freshness (S3/#246).
 
             HTTP status stays about *service* health (401 for a refused key; 503 only if
             the check raises). The body's ``status`` is ``"degraded"`` (service up, data not
@@ -899,7 +899,7 @@ class CrafdApiManager:
                 result = manager.list_buckets(limit=1)
                 if not result.success and result.status in (401, 403):
                     # The managers are cached without revalidation (ADR-011 §3), so this probe is
-                    # where a revoked key shows up on /health (C-268, #159).
+                    # where a revoked key shows up on /health (#159).
                     raise HTTPException(status_code=401, detail=UNAUTHORIZED_DETAIL)
                 health = {
                     "status": "healthy",
@@ -909,7 +909,7 @@ class CrafdApiManager:
                     # The store answered with an error other than a refused key, or could not be
                     # reached: the next delivery cannot be loaded, so the monitor must alarm (#248).
                     health["status"] = "degraded"
-                    logger.warning("Store probe FAILED: status=%s code=%s error=%s",   # log only (C-264)
+                    logger.warning("Store probe FAILED: status=%s code=%s error=%s",   # log only
                                    getattr(result, "status", None), getattr(result, "code", None),
                                    getattr(result, "error", None))
                 # What partners are answered from (ADR-044). Nothing loaded yet is degraded:
@@ -927,7 +927,7 @@ class CrafdApiManager:
                     # The data already loaded is still served; the newest delivery is not in it.
                     health["status"] = "degraded"
                     health["forecast_loading"] = "the newest delivery could not be loaded; the previous one is served"
-                # S3 (#246, C-50): a stale forecast degrades health rather than logging silently.
+                # S3 (#246): a stale forecast degrades health rather than logging silently.
                 # #290 sibling: freshness must be about the SERVED / newest-manifested run, not the
                 # store's newest metadata record — which can still be a superseded legacy artifact
                 # (e.g. the March orange_ensemble), falsely reading stale while a 1-day-old wire run
@@ -966,7 +966,7 @@ class CrafdApiManager:
                 except Exception as e:  # freshness is best-effort; never fail the health check on it
                     refuse_if_unauthorized(e)
                     logger.warning("Forecast freshness check failed (non-blocking): %s", e)
-                    health["forecast_freshness"] = {"error": "freshness check failed"}  # C-264
+                    health["forecast_freshness"] = {"error": "freshness check failed"}
                     health["status"] = "degraded"   # the age is unknown (#248)
                 # S4 (#249, ADR-033 §6): a bounded grace fallback (the newest manifested run was
                 # refused, a last-good run is being served) is a degraded state — surface it and flip
@@ -989,7 +989,7 @@ class CrafdApiManager:
                             "grace-fallback available=%s",
                             serving_state.get("reason"), serving_state.get("fallback_available"),
                         )
-                # C-282 (#170): which build wrote the forecast being served. After a deploy the
+                # #170: which build wrote the forecast being served. After a deploy the
                 # slot can still be the previous build's; this says whether a fix is in effect.
                 # Reported, not judged: an older writer is not a fault and does not degrade.
                 served_entry = loaded.entry if loaded else None
@@ -1015,7 +1015,7 @@ class CrafdApiManager:
                 logger.exception("Health check failed")
                 raise HTTPException(
                     status_code=503,
-                    detail="Service unhealthy"  # the cause goes to the log, not the response (C-264)
+                    detail="Service unhealthy"  # the cause goes to the log, not the response
                 ) from e
 
 

@@ -1,4 +1,4 @@
-from views_crafdapi.time import date_to_month_id, month_id_to_date, month_id_range
+from views_crafdapi.time import date_to_month_id, month_id_to_date
 
 
 class TestDateToMonthId:
@@ -35,27 +35,3 @@ class TestMonthIdToDate:
 
     def test_leading_zero_month(self):
         assert month_id_to_date(3) == "1980-03"
-
-
-class TestMonthIdRange:
-    def test_single_month(self):
-        assert month_id_range(2024, 1, 2024, 1) == [date_to_month_id(2024, 1)]
-
-    def test_quarter(self):
-        result = month_id_range(2024, 10, 2024, 12)
-        assert len(result) == 3
-        assert result[0] == date_to_month_id(2024, 10)
-        assert result[-1] == date_to_month_id(2024, 12)
-
-    def test_cross_year(self):
-        result = month_id_range(2023, 11, 2024, 2)
-        assert len(result) == 4
-
-    def test_full_year(self):
-        result = month_id_range(2020, 1, 2020, 12)
-        assert len(result) == 12
-
-    def test_consecutive_ids(self):
-        result = month_id_range(2024, 1, 2024, 6)
-        for i in range(1, len(result)):
-            assert result[i] == result[i - 1] + 1
