@@ -96,24 +96,35 @@ least_share_of_the_years_median = 0.5 # our judgment; to be measured (#399)
 # Owner: UCDP's schedule, as set out by the maintainer (#383). A run or a history file made from
 # the update day to update_day + margin_days may follow either month (the maintainer has not yet
 # said which month a run made on the 20th or 21st should start with).
+#
+# These three judge by dates in names, so a late UCDP update can fool them: they are warnings that
+# explain. The check that refuses a late-starting forecast judges the recorded deaths themselves:
+# forecast_starts_after_the_last_complete_recorded_month, below (the maintainer, 2026-12-14, #415).
 
 [first_month_follows_the_20th_rule]
-severity = "error"
+severity = "warning"
 date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})$'
 update_day = 20
 margin_days = 1
 
 [last_complete_month_follows_the_20th_rule]
-severity = "error"
+severity = "warning"
 date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})\.parquet$'
 update_day = 20
 margin_days = 1
 
 [forecast_starts_after_the_last_complete_month]
-severity = "error"
+severity = "warning"
 date_pattern = '_(?P<date>\d{8})_(?P<time>\d{6})\.parquet$'
 update_day = 20
 margin_days = 1
+
+[forecast_starts_after_the_last_complete_recorded_month]
+severity = "error"
+# Checked 2026-12-14 on four delivered files: an incomplete newest month had 6 to 14 cells with
+# deaths (1 to 2% of the year's median), a complete one 867 (104%), against medians of 548 to 857.
+# 10% leaves a wide margin on both sides. Owner of the facts: UCDP's schedule.
+least_share_of_the_years_median = 0.1
 
 # --- 7. The parts agree -------------------------------------------------------------------------
 

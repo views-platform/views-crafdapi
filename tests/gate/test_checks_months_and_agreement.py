@@ -202,7 +202,120 @@ def test_a_gap_of_one_month_fails():
     assert "months 563 to 563" in c.recorded_months_reach_the_forecast(one_month_short, {})[0]
 
 
-def test_the_month_checks_are_errors_in_the_shipped_settings():
-    """These decide whether a late-starting forecast is served (#383)."""
-    for check in (c.first_month_follows_the_20th_rule, c.forecast_starts_after_the_last_complete_month):
-        assert SHIPPED.of(check).severity == "error", check.__name__
+def test_the_data_check_refuses_and_the_date_checks_explain_in_the_shipped_settings():
+    """#415: the recorded deaths decide whether a late-starting forecast is served; the dates in
+    names, which a late UCDP update can fool, only warn."""
+    assert SHIPPED.of(c.forecast_starts_after_the_last_complete_recorded_month).severity == "error"
+    for check in (c.first_month_follows_the_20th_rule, c.last_complete_month_follows_the_20th_rule,
+                  c.forecast_starts_after_the_last_complete_month):
+        assert SHIPPED.of(check).severity == "warning", check.__name__
+
+
+
+# --- #415: the newest recorded month judged by its data ------------------------------------------
+
+def _history_ending(newest, newest_cells, months_before=12, cells=4, name=b.HISTORY_NAME):
+    """Recorded deaths from `newest - months_before` to `newest`: every cell has deaths in each month
+    before the newest; in the newest, only the first `newest_cells` cells do."""
+    months = tuple(range(newest - months_before, newest + 1))
+    def values(target, month_of_row):
+        out = np.ones(month_of_row.size)
+        newest_rows = np.flatnonzero(month_of_row == newest)
+        out[newest_rows[newest_cells:]] = 0.0
+        return out
+    return b.history(months=months, cells=cells, values=values, name=name)
+
+
+DATA = c.forecast_starts_after_the_last_complete_recorded_month
+
+
+@pytest.mark.parametrize("newest, newest_cells, first, ok", [
+    (563, 1, 564, False),    # December 2026: November is stray, so the forecast must start in November
+    (563, 1, 563, True),     # the same delivery, corrected by hand
+    (563, 20, 564, True),    # November complete: December is right
+    (563, 2, 564, True),     # 2 of 20 cells: exactly 10%, complete (the limit is inclusive)
+    (563, 1, 565, True),     # history lags two months: the history's problem, not judged here
+    (563, 1, 562, True),     # earlier than needed: no stray month is served as recorded
+])
+def test_the_newest_month_is_judged_by_its_cells_with_deaths(newest, newest_cells, first, ok):
+    delivery = b.delivery(b.forecast(months=(first, first + 1)), _history_ending(newest, newest_cells, cells=20))
+    found = DATA(delivery, limits(DATA))
+    assert (found == []) is ok, found
+
+
+def test_a_late_update_cannot_hide_a_late_start():
+    """The run is dated the 22nd, after the update day and its margin, so the date checks expect it
+    to start in its own month. But UCDP's update was late: the history's newest month is stray. The
+    data check refuses; the date checks, now warnings, do not."""
+    run = "chrome_box_forecasting_20261222_040000"
+    history = _history_ending(563, 1, cells=20, name="historical_dataset_20261222_010000.parquet")
+    delivery = b.delivery(b.forecast(months=(564, 565), run_id=run), history)
+    assert c.first_month_follows_the_20th_rule(delivery, limits(c.first_month_follows_the_20th_rule)) == []
+    assert "month 563 has 1 cells with deaths against a median of 20" in DATA(delivery, limits(DATA))[0]
+
+
+def test_without_deaths_in_the_year_before_the_newest_month_counts_as_complete():
+    quiet = b.history(months=tuple(range(551, 564)), values=lambda t, m: np.zeros(m.size))
+    assert DATA(b.delivery(b.forecast(months=(564, 565)), quiet), limits(DATA)) == []
+
+
+def test_the_data_check_steps_aside_without_history_or_months():
+    assert DATA(b.delivery(history_view=None), limits(DATA)) == []
+    assert DATA(b.delivery(b.forecast(months=())), limits(DATA)) == []
+
+
+def test_a_history_shorter_than_a_year_is_not_judged():
+    short = _history_ending(563, 1, months_before=11, cells=20)
+    assert DATA(b.delivery(b.forecast(months=(564, 565)), short), limits(DATA)) == []
+
+
+
+def _history_with_counts(counts_by_month: dict, cells=40):
+    """Recorded deaths where month m has deaths in its first counts_by_month[m] cells."""
+    months = tuple(sorted(counts_by_month))
+    def values(target, month_of_row):
+        out = np.zeros(month_of_row.size)
+        for m, n in counts_by_month.items():
+            out[np.flatnonzero(month_of_row == m)[:n]] = 1.0
+        return out
+    return b.history(months=months, cells=cells, values=values)
+
+
+def test_the_usual_count_is_the_median_of_exactly_the_twelve_months_before():
+    """Eleven months of 20 cells and one of 40: median 20, mean 21.7, max 40, min 20. A newest month
+    of 2.1 cells would be stray against any of them; 3 cells is stray only against the mean (>2.17)
+    or the max (>4) if they were used. Month 550, outside the window, has 0 cells: counting it
+    would make the median 20 still but the min 0."""
+    counts = {m: 20 for m in range(551, 563)}
+    counts[555] = 40
+    counts[550] = 0
+    counts[563] = 2           # 10% of the median 20: complete; below 10% of the mean or the max
+    delivery = b.delivery(b.forecast(months=(564, 565)), _history_with_counts(counts))
+    assert DATA(delivery, limits(DATA)) == []
+    counts[563] = 1           # 5%: stray against the median; and not saved by a min of 0
+    delivery = b.delivery(b.forecast(months=(564, 565)), _history_with_counts(counts))
+    assert DATA(delivery, limits(DATA)) == [
+        "the forecast starts in month 564, but month 563 has 1 cells with deaths against a median of 20 "
+        "in the year before: it holds only stray events, so month 562 is the last complete one and the "
+        "forecast must start in month 563"]
+
+
+def test_just_under_the_shipped_limit_is_stray():
+    counts = {m: 100 for m in range(551, 563)}
+    counts[563] = 9           # 9% of 100
+    delivery = b.delivery(b.forecast(months=(564, 565)), _history_with_counts(counts, cells=100))
+    assert DATA(delivery, limits(DATA))
+
+
+def test_a_history_without_months_is_not_judged():
+    assert DATA(b.delivery(b.forecast(months=(564, 565)), b.history(months=())), limits(DATA)) == []
+
+
+def test_neither_the_least_month_nor_a_thirteenth_month_sets_the_usual_count():
+    """Six months of 10 cells and six of 30: median 20, least 10. Month 550, outside the year, has
+    0 cells: counted, the median would fall to 10. A newest month of 1 cell is 5% of 20: stray. Against
+    10 (the least, or the median with month 550) it would be exactly 10%: complete."""
+    counts = {m: (10 if m % 2 else 30) for m in range(551, 563)}
+    counts[550], counts[563] = 0, 1
+    delivery = b.delivery(b.forecast(months=(564, 565)), _history_with_counts(counts))
+    assert DATA(delivery, limits(DATA))
