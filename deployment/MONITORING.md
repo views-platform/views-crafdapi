@@ -128,7 +128,15 @@ same day delivered a "new incident" and a "resolved" email to the alerts mailbox
   - `forecast_loading` present: the newest delivery could not be loaded; the previous one is
     served. Read the service log.
   - `history_loaded` false: the recorded deaths are missing, so bulk files and slices of past
-    months answer 503 until the history loads.
+    months answer 503 until the history loads. Read the log; two lines tell the causes apart:
+    - `The recorded deaths are refused: the file is not in the form ...`: the delivered file is
+      not what the service reads (every month holding every cell, sorted by month and cell). The
+      service refuses it instead of reading it whole into memory. For views-datafactory to correct.
+    - `The recorded deaths could not be loaded: reading the file failed (...)`: a fault on the
+      server (a full disk, for example) or in the service; the reason is in the brackets.
+
+    Beside an unchanged forecast, the recorded deaths served before stay served meanwhile, and
+    `forecast_loading` is present instead.
   - `forecast_serving_state` with `degraded`: the newest delivery was refused and the last good one
     is served (ADR-033); the log names the reason.
   - `gate.errors` not empty: the input gate refused the last delivery it judged (ADR-047). Each

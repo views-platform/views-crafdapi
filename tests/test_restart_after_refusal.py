@@ -6,7 +6,6 @@ path on small stand-in deliveries, as the existing restart test does
 Scope (the maintainer, 2026-12-14): crafdapi promises no versioned data. On disk it keeps at most
 the delivery served and one newer delivery while that one is judged."""
 
-import io
 import json
 import tomllib
 from unittest.mock import MagicMock
@@ -14,7 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 
-from tests.conftest import make_fao_df, store_stand_in
+from tests.conftest import make_fao_df, make_history_bytes, store_stand_in
 from tests.forecast._wire_fixtures import make_wire_run
 from tests.test_dataset_service_fallback import _iso
 from views_crafdapi.data.handlers import ForecastDataset
@@ -45,17 +44,16 @@ def _only_the_ensemble_check(ensembles=None) -> Settings:
 
 def _history_file(name: str):
     """A recorded-deaths file as the store holds it: its bytes, and its store record."""
-    df = make_fao_df(targets=("lr_ged_sb", "lr_ged_ns", "lr_ged_os"))
-    buf = io.BytesIO()
-    df.to_parquet(buf)
     record = MagicMock(file_id=name, source="datafactory", methodology_version="v1", file_hash="h",
                        created_at=_iso(5), filename=HISTORY_NAMES[name])
     record.to_dict.return_value = {"file_id": name, "filename": HISTORY_NAMES[name]}
-    return buf.getvalue(), record
+    return make_history_bytes(drop_row=5 if name == "h_hole" else None), record
 
 
 # h1 is named as agreed; h2 has no date in its name, so the gate refuses it (a history error only).
-HISTORY_NAMES = {"h1": "historical_dataset_20261225_140000.parquet", "h2": "historical_dataset.parquet"}
+# h_hole is named as agreed, but its grid has a hole: the streaming reader cannot take it.
+HISTORY_NAMES = {"h1": "historical_dataset_20261225_140000.parquet", "h2": "historical_dataset.parquet",
+                 "h_hole": "historical_dataset_20261226_140000.parquet"}
 
 
 def _store(runs: dict):
@@ -375,3 +373,71 @@ def test_each_kind_is_kept_only_as_the_delivery_handed_over(tmp_path):
                             gate_settings=_only_the_ensemble_check(), measurements=MeasurementStore(tmp_path))
     loader._keep_as_served(SimpleNamespace(source_file_id="mani_A"), SimpleNamespace(source_file_id="h1"))
     assert [c.args for c in disk.keep_as_served.call_args_list] == [("k", "forecast", "mani_A"), ("k", "historical", "h1")]
+
+
+# --- #435: recorded deaths the streaming reader cannot take --------------------------------------
+
+def test_recorded_deaths_the_reader_cannot_take_are_refused_and_the_forecast_is_served(tmp_path, caplog):
+    """There is no second way in (that the file is never read whole into pandas is tested in
+    test_historical_stream_service.py). The forecast is served without recorded deaths, and the
+    log says why."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    state["history"] = "h_hole"
+    with caplog.at_level("ERROR"):
+        service = _start(tmp_path / "cache" / "datasets", store, _only_the_ensemble_check(), real_history=True)
+    served = service._loader.served()
+    assert served is not None and _served_run(service) == RUN_A and served.history is None
+    assert caplog.text.count("The recorded deaths are refused: the file is not in the form") == 1
+
+
+def test_good_recorded_deaths_arriving_later_are_picked_up(tmp_path):
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    state["history"] = "h_hole"
+    service = _start(tmp_path / "cache" / "datasets", store, _only_the_ensemble_check(), real_history=True)
+    assert service._loader.served().history is None
+    state["history"] = "h1"
+    assert service._loader.refresh()
+    assert service._loader.served().history.source_file_id == "h1"
+
+
+def test_recorded_deaths_that_cannot_be_loaded_leave_the_good_ones_served(tmp_path, caplog):
+    """A running service with h1 served gets a newest file it cannot read. Beside the same
+    forecast the good recorded deaths stay served and stay kept on disk, and /health can say the
+    newest delivery is not in what is served."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    cache = tmp_path / "cache" / "datasets"
+    service = _start(cache, store, _only_the_ensemble_check(), real_history=True)
+    served = service._loader.served()
+    assert served.history.source_file_id == "h1"
+
+    state["history"] = "h_hole"
+    assert service._loader.refresh() is False
+    assert service._loader.served() is served
+    assert service._loader.failing_since() is not None
+    assert _slots(cache, "historical")[0]["served"] == "h1"
+    judged = _count_judgements(service)
+    assert service._loader.refresh() is False and judged() == 0        # not tried again at once
+
+    state["history"] = "h1"                                           # the bad file is withdrawn
+    service._loader.refresh()
+    assert service._loader.failing_since() is None
+
+
+def test_after_a_restart_unreadable_recorded_deaths_fall_back_to_the_kept_ones(tmp_path):
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    cache = tmp_path / "cache" / "datasets"
+    _start(cache, store, _only_the_ensemble_check(), real_history=True)
+    state["history"] = "h_hole"
+    restarted = _start(cache, store, _only_the_ensemble_check(), real_history=True)
+    served = restarted._loader.served()
+    assert _served_run(restarted) == RUN_A and served.history.source_file_id == "h1"
+    assert restarted._loader.failing_since() is not None               # /health says so
+
+
+def test_a_new_forecast_with_unreadable_recorded_deaths_is_served_without_them(tmp_path):
+    store, state = _store({"A": make_wire_run(run_id=RUN_A), "C": make_wire_run(run_id=RUN_C)})
+    cache = tmp_path / "cache" / "datasets"
+    service = _start(cache, store, _only_the_ensemble_check(), real_history=True)
+    state["newest"], state["history"] = "C", "h_hole"
+    assert service._loader.refresh()
+    assert _served_run(service) == RUN_C and service._loader.served().history is None
