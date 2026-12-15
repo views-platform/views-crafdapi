@@ -1,9 +1,9 @@
 # ADR-049: Recorded deaths per region and country come from event counts, not from adding up cells
 
-**Status:** Proposed by a session on 2026-12-15, and rewritten the same day after an independent
-review (see "How this record was checked"). **Not yet read by the maintainer.** The decision it
-rests on is his (see "The decision"). The design is a proposal. Four points in it are his to decide
-and are marked **[maintainer]**. Nothing here is built.
+**Status:** Proposed by a session on 2026-12-15, and rewritten twice the same day after two
+independent reviews (see "How this record was checked"). **Not yet read by the maintainer.** The
+decision it rests on is his (see "The decision"). The design is a proposal. Six points in it are
+his to decide and are marked **[maintainer]**. Nothing here is built.
 **Date:** 2026-12-15
 **Deciders:** Simon (maintainer)
 **Consulted:**
@@ -15,14 +15,15 @@ and are marked **[maintainer]**. Nothing here is built.
   delivery is kept apart).
 
 **Amends, if accepted:**
-- ADR-046, section 4 ("for admin 1 and country this is the grid cells' recorded deaths added up")
-  and acceptance point 3;
+- ADR-046, section 4 ("the admin-1 and country totals are sums over the grid file's cells only";
+  "for admin 1 and country this is the grid cells' recorded deaths added up"), its consequence
+  that history files are "one grouping of the cell history", and acceptance point 3;
 - ADR-047, point 7: "the country totals of recorded deaths equal the sum of their cells" stops
   being an example of levels that add up.
 
 ADR-046 section 5, ADR-047 section 2 and ADR-048 section 3 are **not** amended: a history that is
-refused or cannot be loaded is handled exactly as they say. This record only widens what "the
-history" is.
+refused or cannot be loaded is handled exactly as they say. This record widens what "the history"
+is: ADR-048's word list calls a delivery "one recorded-deaths file"; it becomes three.
 
 ---
 
@@ -35,7 +36,8 @@ the region and country numbers that views-datafactory counts from the events the
 arrive as two more files in each delivery. Forecasts are still added up from cells.
 
 One promise to partners goes: recorded deaths in grid cells no longer add up to regions and
-countries. One stays: recorded deaths in regions add up to countries.
+countries. One can stay: recorded deaths in regions add up to countries. It stays only if every
+place in the tables is served, which is one of the maintainer's decisions (point 7).
 
 ## Words used here
 
@@ -49,7 +51,8 @@ countries. One stays: recorded deaths in regions add up to countries.
 | **Place tables** | The two new files: recorded deaths per country and month, and per region and month. |
 | **A history** | From this record on: the per-cell file and the two place tables of one delivery, together. |
 | **Build facts** | Three values views-datafactory writes on what it publishes, to say which of its builds it came from: `contract_version`, `build_commit` and `source_digest`. Since its contract 1.2.0 its cell store and its tables carry the same three. |
-| **Rehearsal tables** | A copy of the two tables that views-datafactory made on 2026-12-15 with the code of its release 1.24.0, for the months of 2018 to 2026 only. Same layout as the real ones; not the numbers partners will get. The real tables did not exist yet. |
+| **Stamp** | The date and time in a delivered file's name, as in `historical_dataset_20261201_144054.parquet`. |
+| **Rehearsal tables** | A copy of the two tables that views-datafactory made on 2026-12-15 with the code of its release 1.24.0, for the months of 2018 to 2026 only. Same layout as the real ones; not the numbers partners will get. It was made from an older download of UCDP's data, whose last complete month is March 2026; that is why its last nine months are zeros. The real tables did not exist yet. |
 
 ## Why this is needed
 
@@ -96,71 +99,107 @@ Everything below is the proposed way to do that.
 
 ### 2. The place tables arrive in the delivery, from views-postprocessing
 
-Agreed with views-postprocessing and views-datafactory on 2026-12-15 (issue #454), and filed as
-views-postprocessing issue 384. crafdapi reads no other source: one store, one interface.
+The outline was agreed with views-postprocessing and views-datafactory on 2026-12-15 (issue #454)
+and filed as views-postprocessing issue 384. crafdapi reads no other source: one store, one
+interface. The reviews of this record changed four things in it, listed at the end of this point.
 
-| | Country table | Region table |
-|---|---|---|
-| Store category | `historical_country` | `historical_admin1` |
-| Keys | `month_id`, `admin1_gaul0_code` | `month_id`, `admin1_gaul1_code`, `admin1_gaul0_code` |
-| Recorded deaths | `lr_ged_sb`, `lr_ged_ns`, `lr_ged_os` | the same |
+| | Per-cell file | Country table | Region table |
+|---|---|---|---|
+| Store category | `historical` | `historical` | `historical` |
+| Level (`loa`) | `pgm` | `cm` | **[maintainer]** a new word; proposed `admin1_month` |
+| File name | `historical_dataset_<stamp>.parquet` | the same stamp in its name | the same stamp in its name |
+| Keys | as today | `month_id`, `admin1_gaul0_code` | `month_id`, `admin1_gaul1_code`, `admin1_gaul0_code` |
+| Recorded deaths | `lr_ged_sb`, `lr_ged_ns`, `lr_ged_os` | the same | the same |
 
+- **The three files are told apart by the store's level field, not by new categories.**
+  views-pipeline-core refuses any category other than `forecast` and `historical` at upload
+  (checked by views-postprocessing in the installed release 3.6.0). New categories would mean a
+  change and a release in a third repository. The level field already exists and means the level.
+  - **[maintainer]** This route, or new categories with a views-pipeline-core release. Proposed:
+    this route.
+  - No word for "region, per month" exists on the platform beside `pgm` and `cm` (searched by
+    views-postprocessing in five repositories). views-datafactory calls the table `admin1_month`.
+  - crafdapi must then ask the store for the per-cell file by category **and** level. Today it asks
+    by category only and takes the newest (`managers/prediction/manager.py`, `get_latest_file_id`),
+    so a table would be taken for the per-cell file. This filter changes nothing today, and is
+    released and installed before the first delivery with tables.
+- **The three files of one delivery carry the same stamp in their names:** the date and time that
+  the per-cell file's name already holds. The stamp is what says "these three belong together".
 - The column names are those of the per-cell file, so one name means one thing in a delivery.
-- The two new documents carry the same name (`un_crafd`) and type (`model`) as the per-cell file.
-  Without them crafdapi's listing does not find them, and reports no error.
-- The category is never `historical`: crafdapi takes the newest document of that category as the
-  per-cell file (`managers/prediction/manager.py`, `get_latest_file_id`).
-- **The three files cover the same months:** from the per-cell file's first month to its last.
+- **The three files cover the same months:** exactly the months of the per-cell file as built.
   views-datafactory's own tables start a year earlier (January 1989 against January 1990), and
-  hold zeros, not blanks, in the months after UCDP's last complete one (checked on the rehearsal
-  tables: nine months of exact zeros, and nothing in the files says where they start).
-  views-postprocessing delivers neither.
+  hold zeros, not blanks, after its last complete month, with nothing in the files to say where the
+  zeros start (checked on the rehearsal tables, whose last nine months are exact zeros).
+  views-postprocessing delivers neither the earlier year nor the zeros. Since views-datafactory's
+  release 1.23.0 that last complete month is also where views-postprocessing cuts the per-cell file
+  (read from both repositories), so the three files end in the same month.
 - **Each file carries the build facts in its Parquet file metadata, each taken from the source that
   file was made from:** the per-cell file's from views-datafactory's cell store, the tables' from
-  its `index.json`. If views-postprocessing copied one set of values onto all three files, a
-  comparison would prove nothing.
-- **views-postprocessing uploads the two tables first and the per-cell file last.** The uploads are
-  three separate steps, and crafdapi looks at the store every five minutes.
+  its `index.json`. If one set of values were written onto all three, comparing them would prove
+  nothing.
+- **Each table's metadata says how it was counted:** from events, not added up from cells. In
+  views-models `cm` names a country made by adding up cells; the same word here names the same
+  level made another way.
+- **views-postprocessing uploads the two tables first and the per-cell file last.**
 
-Two things in this list are still to be confirmed with the other repositories and are not in
-issue 384 yet: the same months for all three files, and the order of the uploads. A third is open:
-whether the two new category names are allowed by the registry kept in views-appwrite. In
-crafdapi's own copy of the store's rules only `forecast` and `historical` are allowed today
-(`managers/prediction/constants.py`), so this is a change of the contract here too.
+Changed since issue 384 was filed, and to be written into it after the maintainer has seen this
+record: the level field in place of new categories; the shared stamp; the same months; the order of
+the uploads. views-postprocessing has agreed to the last three in outline (issue #454).
 
-### 3. A history is three files, and is served whole or refused whole
+### 3. A history is three files, served whole or refused whole
 
-- crafdapi starts loading a history when a new per-cell file appears, as today. It then takes the
-  newest country table and the newest region table. The history's identity stays the per-cell
-  file's id. So the store listing's comparison, the disk cache's slots (ADR-048), the bulk files'
-  names and the record of each delivery need no new identity.
+- **Which files:** crafdapi takes the newest per-cell file, as today, and the country table and the
+  region table that carry its stamp. Never "the newest table".
+- **A history's identity stays the per-cell file's id.** One per-cell file has exactly one stamp,
+  and so exactly one pair of tables. So:
+  - withdrawing a history by its id works as today: the per-cell file before it is taken, with its
+    own tables;
+  - a history loaded again after the disk cache was lost is the same three files;
+  - a repair is a new delivery: three new files with a new stamp.
+- **A per-cell file whose tables are not in the store is an unfinished delivery.** crafdapi does
+  not load it, refuses nothing, and keeps serving what it serves. It looks again at the next check.
+  With the tables uploaded first this does not happen in a normal delivery. If the tables are still
+  missing after an hour, it is reported as an error on `/health`, as a refused history is.
 - The two tables are small (estimated: under 1.5 million rows together). They are kept inside the
-  history's folder in the disk cache, with their build facts, so the cache's own record format does
-  not change, and a kept history is judged again after a restart with everything it needs.
-- **A history whose place tables are missing, cannot be read, do not carry the same build facts as
-  its per-cell file, or fail a check of point 5, is a refused history.** It is handled exactly as a
-  refused history is today (ADR-047 section 2, ADR-048 section 3): the forecast is served without
-  recorded deaths; beside an unchanged forecast, the history already served stays served, in a
-  running service and after a restart; `/health` is degraded and the monitor alarms.
+  history's folder in the disk cache, with their build facts. The cache's record format does not
+  change, and a history kept for a restart (ADR-048) holds everything needed to judge it again.
+- **A history whose tables cannot be read, do not carry the same build facts as its per-cell file,
+  or fail a check of point 5, is a refused history.** It is handled exactly as today (ADR-047
+  section 2, ADR-048 section 3): the forecast is served without recorded deaths; beside an
+  unchanged forecast, the history already served stays served, in a running service and after a
+  restart; `/health` is degraded and the monitor alarms.
 - **crafdapi never adds up cells when the tables are missing.** A number that changes its meaning
   with what happened to arrive is worse than no number (Ousterhout 2018, ch. 14; C-883).
 - There is no state in which the grid level is served and the other two are withheld. So the gate
-  needs no new kind of finding, the routes no new refusal, and `/health` no new field.
+  needs no new kind of finding and the routes no new refusal.
 
-*The other designs considered:*
+**The first install.** When this is installed, the service will already hold a history loaded by
+the release before: a per-cell file with no tables in its folder, and recorded-deaths files for
+regions and countries built by adding up cells. Two rules make the install safe:
+- a history folder without tables is treated as not in the cache, and loaded again from the store;
+- the recorded-deaths bulk files get a new mark in their names, so a file built by an earlier
+  release is never served. Today a kept file is named by the forecast's and the per-cell file's ids
+  only and is served without being rebuilt (`managers/bulk_files.py`).
+
+*The other designs considered, and why not:*
 - *Three separate kinds of history,* each with its own slots, identity and place in the loader. It
   touches every place that assumes one history file.
-- *Grid served, regions and countries withheld, when only the tables fail.* This was the first
-  version of this record. The review showed that it does not fit: the gate knows only "forecast",
-  "history" and "both"; beside an unchanged forecast it would replace good served numbers with
-  none, which ADR-048 forbids; and a running service and a restarted one could serve different
-  things.
+- *Grid served, regions and countries withheld, when only the tables fail* (the first version of
+  this record). The gate knows only "forecast", "history" and "both"; beside an unchanged forecast
+  it would replace good served numbers with none, which ADR-048 forbids; and a running service and
+  a restarted one could serve different things.
+- *The newest per-cell file with the newest tables* (the second version). A table that arrives
+  after its per-cell file was refused for ever; one history id could mean two sets of files; and
+  withdrawing a history left its tables in use.
 
-**What this still changes in crafdapi** (about ten places): the store listing and the download, to
-fetch three files; the streaming reader, to read the build facts before the downloaded file is
-deleted; a reader for the tables; the gate's view of the history and its new checks; the function
-that makes a level's recorded deaths (`outcome_table._recorded_rows`); the place lists; the slice
-route's check of place ids; the allowed categories.
+**What this changes in crafdapi** (about ten places): the store listing and the download, to fetch
+three files; the streaming reader, to read the build facts before the downloaded file is deleted;
+a reader for the tables; the gate's view of the history and its new checks; the function that
+makes a level's recorded deaths (`outcome_table._recorded_rows`); the place lists and names; the
+slice route's check of place ids; the bulk files' names.
+
+**The price, plainly:** in a normal month the forecast is new too. A fault in one table then
+removes the recorded deaths at every level, grid included, until a new delivery arrives.
 
 ### 4. One small reader, separately tested
 
@@ -177,42 +216,50 @@ All are checks on the history: an error refuses the history (point 3).
 
 | # | Check | What it catches | Severity |
 |---|---|---|---|
-| 1 | The three files carry the same build facts | tables and cells from different builds; a delivery that failed partway | error |
-| 2 | The tables have the per-cell file's months: same first, same last, none missing | zero-filled months; a short table; a shifted one | error |
-| 3 | Exactly one row for every place in every month | a table that lists only places with events; a place twice | error |
+| 1 | The three files carry the same build facts | tables and cells made from different views-datafactory builds | error |
+| 2 | The tables have exactly the per-cell file's months | an added year; a zero-filled month after the per-cell file's last; a missing month | error |
+| 3 | Exactly one row for every place in every month, and the same places in every month | a table that lists only places with events; a place twice | error |
 | 4 | Values are not negative and not missing | a broken export | error |
 | 5 | Every place the forecast knows is in the tables | forecast and tables made with different labels | error |
 | 6 | Each country's deaths equal the sum of its regions', within a small relative tolerance | the one promise that stays (point 6) | error |
-| 7 | **The world's deaths in the country table are close to the world's deaths in the cells, per month and per type of violence** | all zeros; values doubled; types swapped; months shifted | error |
-| 8 | **The country table is not the cells added up by label** | the old method delivered under the new name | error |
+| 7 | **World totals:** per type of violence, the world's deaths in the country table are close to the world's deaths in the cells | all zeros; values doubled; types swapped; months shifted | error |
+| 8 | **Country by country:** the two ways of counting agree for most countries and differ for some. The number of countries that differ by more than a set share, and the share of all deaths that sit under another country, both lie between a lower and an upper limit | the cells added up by label delivered as event counts, exactly or nearly; countries' codes swapped; deaths moved between countries | error |
 | 9 | Values are whole numbers | as for the cells today | warning |
 
 - **Checks 7 and 8 tie the tables' values to something.** Without them the gate would check only
-  the tables' form: a table holding zero in every row passes checks 1 to 6 (found by the review).
-- Check 7 does not ask for equality. The tables also count events outside the delivered cells. How
-  close "close" is, is set from the real tables (issue #453, question M4), before anything is
-  built. Too strict a check gets switched off; too loose a one catches nothing (Beyer et al. 2016,
-  ch. 26; C-6956).
-- Check 8 fails when no country differs between the two ways of counting.
+  the tables' form: a table holding zero in every row passes checks 1 to 6 (found by the first
+  review). A check that only asked "is anything different from the sum by label" would pass a
+  table made by the old method from slightly different labels (found by the second review). So
+  check 8 has a lower and an upper limit.
+- **Their limits are set from the real tables before anything is built** (issue #453, questions M3
+  and M4). Check 7 is not judged by a ratio alone where a type of violence has few deaths in a
+  month: one event would move the ratio. Too strict a check gets switched off; too loose a one
+  catches nothing (Beyer et al. 2016, ch. 26; C-6956).
+- Check 8 is judged over all months together.
 - Whether the newest month is complete is still judged on the per-cell file, by its data (the check
   added for issue #415). Check 2 gives the tables the same newest month.
+
+**Not caught by any check, and accepted:** deaths moved between two regions of one country; two
+small countries' codes swapped; a place missing from the tables in every month that the forecast
+does not know. views-datafactory checks its own tables before publishing, against UCDP's own
+country field. crafdapi does not repeat that.
 
 Existing checks, all unchanged:
 - `same_cells_in_both` compares the forecast with the per-cell file.
 - `quiet_places_stayed_quiet` compares like with like: the forecast added up by label against the
   per-cell file added up by label. It judges the models, not the labels.
-- `revisions_are_listed` compares the per-cell file added up by label with the same sum in the
-  record of the delivery before.
+- `revisions_are_listed`, and the record of each delivery it reads, use the per-cell file added up
+  by label.
 
-So the gate still adds up cells **inside itself**, for these two comparisons. That sum is never
-served.
+So the gate still adds up cells **inside itself**: for these two comparisons, for the record, and
+for check 8. That sum is never served.
 
 ### 6. What crafdapi promises instead of "the levels add up"
 
 | | Forecast | Recorded deaths |
 |---|---|---|
 | Grid cells add up to regions | yes, as before | **no** |
-| Regions add up to countries | yes, as before | **yes**, if every place in the tables is served (point 7) |
+| Regions add up to countries | yes, as before | **yes, if every place in the tables is served** (point 7) |
 
 - "Regions add up to countries" holds in the tables because views-datafactory gives each event its
   region and its country from one lookup, and refuses to publish otherwise (recorded on issue
@@ -239,12 +286,13 @@ served.
 
   Two ways:
   - **Serve them (proposed).** The recorded-deaths files hold every place in the tables; the
-    forecast files hold the places with cells. Regions then add up to countries. It needs the
-    places' names in the tables (crafdapi takes names from the forecast today), a slice route that
-    accepts a place the forecast does not know, and a change to the notebook that joins a
-    recorded-deaths file to its forecast file.
+    forecast files hold the places with cells. Regions then add up to countries. It needs more
+    from the delivery: each place's names and its country's ISO code in the tables. crafdapi takes
+    them from the forecast today, and never serves a place without a name. This is **not** in
+    issue 384. It also needs a slice route that accepts a place the forecast does not know, and a
+    change to the notebook that joins a recorded-deaths file to its forecast file.
   - *Leave them out.* Nothing more is delivered. But the served regions then add up to less than
-    their country (Somalia without Mogadishu), and the promise of point 6 cannot be made.
+    their country (Somalia without Mogadishu), and the promise of point 6 is not made.
 - The four made-up region codes for the Azores (-3727 to -3730), which the forecast carries, are in
   the tables (checked on the rehearsal tables).
 
@@ -252,7 +300,8 @@ served.
 
 - **[maintainer]** Recorded deaths start in January 1990 at every level, as the per-cell file does,
   although views-datafactory has 1989 per country and region. Proposed: one first month for all
-  recorded deaths. The alternative is twelve more months at two of the three levels.
+  recorded deaths; check 2 holds it. The alternative is twelve more months at two of the three
+  levels, and check 2 would then say so.
 
 ### 9. What the partner guide must say
 
@@ -272,8 +321,9 @@ Not decisions, but sentences that must be in the guide before the first key is g
 
 ### 10. When it is released
 
-- crafdapi's change is released when a delivery with place tables exists. Before that, a release
-  would refuse every history.
+- First, alone: the store filter of point 2. It changes nothing a partner receives.
+- crafdapi's main change is released when a delivery with place tables exists. Before that, every
+  delivery would be an unfinished one.
 - **[maintainer] Until then,** crafdapi keeps serving region and country recorded deaths added up
   by label, as release 0.13.0 does. With the corrected labels those sums are worse for some
   countries. The alternative is to withhold recorded deaths at those two levels until the tables
@@ -289,10 +339,12 @@ Not decisions, but sentences that must be in the guide before the first key is g
 - Forecasts per region and country. They stay added up from cells (views-postprocessing issue 382
   investigates).
 - Recorded history arriving as draws (the maintainer's plan). The place tables would then hold
-  draws; "a history is three files" stays.
+  draws. ADR-046 says the history's summaries will be "computed by the same code from the history's
+  draws"; for regions and countries that sentence will need another look then.
 - One delivery described by a list of its files, as the forecast is. It is the better form for
-  files that belong together, and it would make the order of uploads and the comparison of build
-  facts unnecessary. It changes the contract kept in views-appwrite, so it is not taken now.
+  files that belong together: the shared stamp, the order of uploads and the unfinished delivery of
+  point 3 exist only because there is no such list. It changes the contract kept in views-appwrite,
+  so it is not taken now.
 
 ## Why this way
 
@@ -339,20 +391,33 @@ All citations were read from the claims in the maintainer's library, not from th
 
 ## How this record was checked
 
-An independent reviewer, which had not seen the author's reasoning, checked the first version
-against the code on 2026-12-15. It found four serious faults, all corrected above:
-1. leaving out places the forecast does not know breaks "regions add up to countries" (point 7);
+Two independent reviewers, neither of which had seen the author's reasoning, checked this record
+against the code on 2026-12-15.
+
+**The first** found four serious faults in the first version:
+1. leaving out places the forecast does not know breaks "regions add up to countries" (now a
+   decision for the maintainer, with the consequence stated: point 7);
 2. a table of zeros passed all six checks then proposed (checks 7 and 8 were added);
 3. a state with the grid served and the other levels withheld does not fit the gate or ADR-048
    (point 3 was rewritten);
-4. "the tables end at the last complete month" contradicted the per-cell file as delivered, whose
-   newest month has been an incomplete one (check 2 now compares the files with each other).
+4. "the tables end at the last complete month" contradicted the per-cell file as delivered on
+   1 December, whose newest month was an incomplete one (check 2 now compares the files with each
+   other).
 
-It also found that this record wrongly described what `revisions_are_listed` compares, and that
-the lists of tests and documents to change were incomplete. Both are corrected.
+**The second** confirmed that fault 3 was gone, and found that the second version's rule, "the
+newest per-cell file with the newest tables", failed in four sequences of events: the first
+install; tables that arrive after their per-cell file; a history loaded again after the cache was
+lost; and a history withdrawn by its id. The shared stamp of point 2 and the two rules for the
+first install replace it. It also showed that check 8, as first written, would pass a table made
+by the old method from slightly different labels, and that check 7 would misjudge months with few
+deaths.
 
-**Still not checked:** anything on the real tables; whether views-appwrite's registry allows the
-two category names; the two additions to views-postprocessing issue 384 named in point 2.
+**Still not checked:**
+- anything on the real tables, and so every limit of checks 7 and 8;
+- the third version of point 3 (the stamp, the unfinished delivery, the first install). It has not
+  been reviewed. The investigation's next independent review covers it (issue #457);
+- whether views-postprocessing can give the three files one stamp. It has agreed to the months and
+  the order of uploads in outline; the stamp was not yet asked when this was written.
 
 ## Consequences
 
@@ -371,26 +436,26 @@ two category names; the two additions to views-postprocessing issue 384 named in
 - **crafdapi depends on the meaning of an upstream table.** In views-datafactory's contract 1.2.0
   the death columns of these tables changed from sums over cells to event counts, with a minor
   version step (read from its release notes). The build facts say which build; they do not say
-  what the columns mean. Check 8 is the only guard.
-- **More can be missing.** Three files must arrive, not one, and a history without its tables is
-  refused: the forecast is then served without recorded deaths.
-- **A table replaced without a new per-cell file is not picked up** (point 3). A repair of a
-  history is always all three files.
-- **Withdrawing a history** by its id in the store means its per-cell file's id. The runbook must
-  say so.
+  what the columns mean. Check 8 is the only guard, and it guards the size of the difference, not its meaning.
+- **More can be missing.** Three files must arrive, not one. In a normal month a fault in one
+  table removes the recorded deaths at every level, grid included (point 3).
+- **A repair of a history is always a new delivery of all three files.** A table replaced under an
+  old stamp is not looked at.
+- **The first install needs its two rules** (point 3), or it serves the old numbers.
 
 ## How to know it is done
 
 - Tests written first, each failing before the change: the reader; the nine gate checks, each
-  shown to fail on a small broken table, among them a table of zeros and a table that is the cells
-  added up by label; region and country recorded deaths equal to the tables' rows, with expected
+  shown to fail on a small broken table, among them a table of zeros, a table that is the cells
+  added up by label, and one made that way from slightly different labels; the unfinished
+  delivery; the first install onto a history loaded by the release before; region and country recorded deaths equal to the tables' rows, with expected
   values worked by hand and not computed by the code under test (Meszaros 2007; C-6211).
 - The comparison of old and new on a real delivery, with every difference explained.
 - The tests of today's behaviour are changed, not deleted:
   `tests/forecast/test_bulk_file.py` (acceptance 3 of ADR-046), `tests/forecast/test_outcome_table.py`,
   the golden file and `tests/forecast/test_served_output_golden.py`, `tests/test_api_endpoints.py`,
   `tests/test_smoke.py`, `tests/test_data_checks.py`, `tests/test_metadata_contract.py`,
-  `tests/test_restart_after_refusal.py`, and the tests of the notebooks 01, 04, 05 and 07.
+  `tests/test_restart_after_refusal.py`, and the tests of the notebooks 04, 05 and 07.
 - An independent audit plants errors in the new code and the tests catch them (Petrović and
   Ivanković 2018; C-6911).
 - Every document that states the old promise is changed: `docs/api/README.md`,
