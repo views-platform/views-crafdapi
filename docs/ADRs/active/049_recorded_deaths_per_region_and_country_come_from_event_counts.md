@@ -188,12 +188,12 @@ stamp; the same months; the checks and the order of building and uploading.
 
 | Case | What is served |
 |---|---|
-| A normal delivery: forecast, then the tables, then the per-cell file | from the forecast's arrival until the per-cell file's: the new forecast without recorded deaths, `/health` degraded. This window exists today. Then all three levels |
+| A normal delivery: forecast, then the tables, then the per-cell file | from the forecast's arrival until the per-cell file's: the new forecast beside the history before, if that history still reaches the month before the forecast starts; otherwise the new forecast without recorded deaths, `/health` degraded. This window exists today. Then all three levels |
 | The per-cell file is uploaded before its tables | "could not be loaded" until the hourly retry after the tables arrive |
 | The tables are never uploaded | "could not be loaded" until a new delivery. Beside an unchanged forecast, the history before stays |
 | The tables fail a check; a corrected delivery follows | refused; then the corrected delivery, which has a new per-cell file, is judged at once |
 | A restart in any of these cases | what a running service serves: the kept history beside the same forecast, or the forecast without recorded deaths |
-| The newest per-cell file is withdrawn | the per-cell file before it, with the tables **it** names. If it names none (a file made before this change), it cannot be loaded |
+| The newest per-cell file is withdrawn | the per-cell file before it, with the tables **it** names. If it names none (a file made before this change), it cannot be loaded, and beside an unchanged forecast the withdrawn history stays served (issue #461) |
 
 **Withdrawing a delivery has a fault of its own today,** found by the third review of this record:
 a withdrawn history may be served again from the copy kept for restarts (issue #461). This record
@@ -209,8 +209,23 @@ regions and countries built by adding up cells. Three rules make the install saf
 - the recorded-deaths bulk files get a new mark in their names, so a file built by an earlier
   release is never served. Today a kept file is named by the forecast's and the per-cell file's ids
   only and is served without being rebuilt (`managers/bulk_files.py`);
-- before the install, one read of the store shows that the newest per-cell file names its tables
-  and that both are there. Otherwise the install waits.
+- **before the install, the new release is rehearsed on the store's real delivery,** away from the
+  server: its download, its checksums and its gate, on the files partners would get. Otherwise the
+  install waits. Checking only that the tables are named and present is not enough: at the first
+  install there is nothing to fall back on. The history kept by the release before has no tables,
+  so if the first load fails for any reason, the forecast is served alone and recorded deaths
+  disappear at every level where they were served before. The remedy then is to go back to the
+  release before.
+
+**Where three of these rules must sit, or they do not hold** (found by the fourth review):
+- the tables are fetched and verified before the history's folder is written
+  (`dataset_service._stream_historical`, before `write_value_dir`); the per-cell file's metadata
+  can be read before its rows are streamed;
+- "a folder without tables is not in the cache" sits inside `disk_cache.read`, which four callers
+  use; the cheaper checks that read only the folder's record would accept such a folder;
+- the bytes of all three downloaded files leave the in-memory download cache on every way out. It
+  has no expiry, and today only the per-cell file is removed from it; a table that arrived damaged
+  would otherwise fail every retry until a restart.
 
 **Going back to the release before** is possible and silent: it reads the same folder, ignores the
 tables, and serves the sums by label again. The runbook must say so.
@@ -279,7 +294,8 @@ All are checks on the history: an error refuses the history (point 3).
 **Two warnings, beside the nine checks:**
 - the record of each delivery also keeps the tables' deaths per country, and a country whose
   recorded deaths changed much since the delivery before is listed, as `revisions_are_listed`
-  does today for the sums by label. So what is served is compared with what was served;
+  does today for the sums by label. So what is served is compared with what was served. The first
+  comparison is possible at the second delivery with tables;
 - a `contract_version` of the tables that crafdapi has not seen before is reported.
   views-datafactory raises it when a column's meaning changes.
 
@@ -468,9 +484,10 @@ fourth version, above, has no waiting state: the per-cell file names its tables.
 
 **Still not checked:**
 - anything on the real tables, and so every limit of checks 7 and 8;
-- the case table of point 3. It was traced by reading the code, by the author. A fourth, short
-  review of exactly that table was asked for when this was written; its result is in the
-  investigation's report, part 3.5.
+- nothing in the case table of point 3 has been run. A fourth review traced it through the code
+  and found that the rule holds on the paths that exist today, with three gaps, now written into
+  point 3: the first install has no fallback; a damaged table could stay in a download cache; and
+  two rules hold only in one place in the code.
 
 ## Consequences
 

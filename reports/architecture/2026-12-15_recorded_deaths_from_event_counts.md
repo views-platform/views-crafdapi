@@ -139,6 +139,8 @@ of the build.
 | C11 | with the disk cache emptied, the same three files are loaded again | a history id can mean two sets |
 | C12 | the history's id, as the loader, the cache and the bulk files see it, is the per-cell file's id | a second identity appears |
 | C13 | with a list of approved files set, a history loads only when its three ids are on it | a table is silently left out, or approval of one file is taken for three |
+| C14 | a table that arrived damaged is fetched from the store again at the next retry; no file's bytes stay in the in-memory download cache after a failed load | a damaged table fails every retry until a restart |
+| C15 | the tables are fetched and verified before the history's folder is written: after a failed load the newest place in the disk cache holds what it held before | a per-cell file is written alone and later read as a loaded history |
 
 **D. The disk cache and the first install**
 
@@ -149,7 +151,7 @@ of the build.
 | D3 | a history folder without tables, as the release before leaves it, is loaded again from the store | the first install serves no recorded deaths |
 | D4 | a recorded-deaths bulk file built by the release before is not served | the first install serves the sums by label |
 | D5 | the forecast slot is untouched by all of this | the cache's format changed and the forecast is loaded again |
-| D6 | the copy kept for restarts, when it has no tables, is treated the same way as D3 | a restart serves a history without tables |
+| D6 | the copy kept for restarts, when it has no tables, is treated the same way as D3; the rule sits where every reader of the cache passes | a restart serves a history without tables, or one of four readers skips the rule |
 | D7 | the metadata of all three files comes back after a restart | a kept history cannot be judged again |
 | D8 | the copy of the history a request works on holds the tables | a slice reads tables another request is using, or none |
 
@@ -208,9 +210,9 @@ are written)
 | H2 | for the forecast it compares all three levels, as today | the forecast's promise was dropped by mistake |
 | H3 | the smoke test fails when a country is not the sum of its regions | the remaining promise is not checked after an install |
 | H4 | the notebook that joins a recorded-deaths file to its forecast file runs on the small world | places differ between the two files and the notebook stops |
-| H5 | the read of the store before an install reports whether the newest per-cell file names its tables and both are there | the change is installed when no history can be loaded |
+| H5 | the rehearsal before an install runs the new release's download, checksums and gate on the store's real delivery, and reports what it would serve | the change is installed onto a delivery it refuses, with nothing to fall back on |
 
-About 70 tests. That is an estimate from this list, not a count of anything written.
+About 75 tests. That is an estimate from this list, not a count of anything written.
 
 ### 2.5 Tests that change, and tests that go
 
@@ -309,6 +311,9 @@ C-10088).
 | R37 | **A withdrawn delivery is served again from the copy kept for restarts.** A fault in today's code, found by this review | issue #461, fixed before this change is built |
 | R38 | The alarm fires and the maintainer cannot tell from `/health` which file is missing | the message of "could not be loaded" names the per-cell file, the table and the reason; a runbook entry for each of the three reasons |
 | R39 | **The first real delivery is refused** because a limit was set from the rehearsal tables | the run of 2.6 is made on the files in the store before the install |
+| R40 | **The first install has nothing to fall back on.** The history kept by the release before has no tables. If the first load fails for any reason, recorded deaths disappear at every level where they were served | the rehearsal before the install (test H5); the remedy is to go back to the release before, which the runbook must say |
+| R41 | A table that arrived damaged stays in the in-memory download cache and fails every retry | test C14 |
+| R42 | While tables are missing, every hourly retry downloads the per-cell file and judges the forecast again | **accepted**: it exists today for a history that cannot be loaded, and ends with the next delivery |
 
 ### 3.3 Right numbers, wrongly understood
 
@@ -346,8 +351,13 @@ Parts 2 and 3 of this report as well. What they changed:
 | 2, on the second version | "newest per-cell file with newest tables" fails at the first install and in three other sequences; check 8 passed a near-copy of the old method | tables named by their per-cell file; the first-install rules; check 8 with two limits |
 | 3, on the third version and this report | the waiting state "delivery not finished" was undefined in three situations; no test covered a restart in that state, one table missing, a missing set of build facts, or the shipped severities; the test named as pinning a country's value pins a region's; going back to the release before, the alarm's wording and the first real delivery were missing from this list; **today's withdrawal of a delivery is faulty** | no waiting state; tests C2 to C9, D6 to D8, E1, E15, E16, P6, P7, H5; items R35 to R39; issue #461 |
 
-**The fourth review** read only the case table of ADR-049 point 3. *Its result is added here before
-this part is merged.*
+**The fourth review** read only the case table of ADR-049 point 3, traced through the code, not
+run. Its first line: "The rule holds on today's code paths: no blocker." It found three gaps, now
+in the record and in this report: the first install has no fallback (R40, H5); a damaged table
+could stay in a download cache (R41, C14); and two rules hold only if they sit in one particular
+place in the code (C15, D6). It confirmed that the hourly retry asks the store again, that a new
+forecast is served when its history cannot be loaded, and that a restart serves what a running
+service does.
 
 ---
 
