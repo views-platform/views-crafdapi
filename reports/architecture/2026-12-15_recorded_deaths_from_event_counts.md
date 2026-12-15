@@ -55,7 +55,7 @@ A change then shows up as a difference (Feathers 2004, ch. 13; C-8602, C-8603).
 | What is pinned | Where |
 |---|---|
 | Region and country recorded deaths are the cells added up | `tests/forecast/test_bulk_file.py`, `test_the_history_totals_agree_across_the_three_levels` |
-| A country's recorded value is the sum of two named cells | `tests/test_api_endpoints.py`, `test_the_values_are_the_summaries_of_the_summed_samples` |
+| A region's recorded value is the sum of two named cells | `tests/test_api_endpoints.py`, `test_the_values_are_the_summaries_of_the_summed_samples` |
 | A region whose cells are all missing stays missing, not 0 | `tests/forecast/test_outcome_table.py` |
 | A place only the history knows is left out, at region level | `tests/forecast/test_outcome_table.py`, `test_a_place_only_the_history_knows_is_left_out_not_served_nameless` |
 | The served slice, value for value | `tests/forecast/golden/served_slice.json` |
@@ -67,11 +67,13 @@ A change then shows up as a difference (Feathers 2004, ch. 13; C-8602, C-8603).
 
 | # | Behaviour to pin | Why it matters for this change |
 |---|---|---|
-| P1 | The store listing takes the newest `historical` document whatever its level | the first build story changes exactly this; the test must show the present danger first |
+| P1 | The store is asked for the per-cell file by name, category `historical` and type `model`, and takes the newest answer whatever its level | the tables stay out of that answer only because of their type; the test asserts the question sent, since the stand-in for the store ignores it |
+| P6 | A **country's** recorded value is the sum of its cells | pinned today for a region only (found by the third review) |
+| P7 | A history folder holding files the reader does not know is read without complaint | going back to the release before depends on it |
 | P2 | A place only the history knows is left out at **country** level too | today pinned at region level only |
 | P3 | A kept recorded-deaths bulk file is served again without being rebuilt | the first install depends on it |
 | P4 | A history slot in the disk cache is found by the per-cell file's id alone | the first install depends on it |
-| P5 | One cell in each region and country in the shared test file (`tests/conftest.py`, `make_history_bytes`) makes cell, region and country sums the same number | a test built on it cannot tell the old method from the new; the new fixtures of 2.3 fix this |
+| P5 | One cell in each region and country in the shared recorded-deaths test file, and one region in each country in the shared forecast test data (`tests/conftest.py`, `make_history_bytes`, `make_fao_df`), make the sums at two levels the same number | a test built on them cannot tell the old method from the new, and "regions add up to countries" holds trivially; the small world of 2.3 fixes this |
 
 P5 is not a test. It is a fault in the test data that every new test must avoid.
 
@@ -103,13 +105,12 @@ added one at a time (Beck 2002, ch. 25; C-5725). Each test is written, seen to f
 made to pass (Freeman and Pryce 2010, ch. 1 and 5; C-6292, C-6324). The groups follow the order
 of the build.
 
-**A. The store is asked for the per-cell file by its level** (released first, alone)
+**A. A table is never taken for the per-cell file**
 
 | # | The test says | It fails when |
 |---|---|---|
-| A1 | with a newer country table in the store, the per-cell file is still the one taken | the level is not in the query (this is P1, turned round) |
-| A2 | a store holding only per-cell files answers as before | the filter changes today's result |
-| A3 | a document without a level is not taken for a per-cell file | a missing level is read as "any" |
+| A1 | with a newer table of type `historical_table` in the store, the per-cell file is still the one taken, in all three places that ask (the loader's listing, the freshness check, the download) | one of the three asks without the type |
+| A2 | before the install, one read of the real store shows the same | the real store treats the type differently from the stand-in |
 
 **B. The reader of a place table**
 
@@ -125,14 +126,19 @@ of the build.
 
 | # | The test says | It fails when |
 |---|---|---|
-| C1 | the tables taken are the ones with the per-cell file's stamp, although newer ones exist | "newest" is used |
-| C2 | a per-cell file whose tables are not in the store is not loaded, nothing is refused, and what is served stays | an unfinished delivery is judged |
-| C3 | the tables arrive six minutes later, and the history is loaded at the next look | the retry reads only its cache (the fault the second review found) |
-| C4 | after an hour without tables, `/health` reports an error | an unfinished delivery stays silent |
-| C5 | a stamp in a file's metadata that differs from the stamp in its name refuses the history | only the name is trusted |
-| C6 | withdrawing the newest per-cell file gives the one before it **with its own tables** | the withdrawn delivery's tables are used |
-| C7 | with the disk cache emptied, the same three files are loaded again | a history id can mean two sets |
-| C8 | the history's id, as the loader, the cache and the bulk files see it, is the per-cell file's id | a second identity appears |
+| C1 | the tables taken are the two the per-cell file names, although newer ones exist | "newest" is used |
+| C2 | a per-cell file that names no tables cannot be loaded: nothing is written to the disk cache, and beside an unchanged forecast the history before stays served | a history without tables is served, or the good one is dropped |
+| C3 | a named table that is not in the store: the same. When it arrives, the hourly retry asks **the store** again and loads the history | the retry reads only its cache (the fault the second review found) |
+| C4 | one table there and one missing: the same as both missing | half a history is loaded |
+| C5 | a table whose bytes do not match the checksum the per-cell file states cannot be loaded | the name alone is trusted |
+| C6 | a table's download that breaks off leaves no folder and no partial file behind | a later read finds half a table |
+| C7 | with a new forecast and recorded deaths that cannot be loaded, the forecast is served without recorded deaths, `/health` is degraded, and it is tried again within the hour | the forecast is held back, or the failure is silent |
+| C8 | a restart in the state of C3 or C7 serves what the running service served | a running and a restarted service differ |
+| C9 | when a history that can be loaded arrives, `/health` is healthy again | the alarm never clears |
+| C10 | withdrawing the newest per-cell file gives the one before it **with the tables it names** | the withdrawn delivery's tables are used |
+| C11 | with the disk cache emptied, the same three files are loaded again | a history id can mean two sets |
+| C12 | the history's id, as the loader, the cache and the bulk files see it, is the per-cell file's id | a second identity appears |
+| C13 | with a list of approved files set, a history loads only when its three ids are on it | a table is silently left out, or approval of one file is taken for three |
 
 **D. The disk cache and the first install**
 
@@ -143,13 +149,16 @@ of the build.
 | D3 | a history folder without tables, as the release before leaves it, is loaded again from the store | the first install serves no recorded deaths |
 | D4 | a recorded-deaths bulk file built by the release before is not served | the first install serves the sums by label |
 | D5 | the forecast slot is untouched by all of this | the cache's format changed and the forecast is loaded again |
+| D6 | the copy kept for restarts, when it has no tables, is treated the same way as D3 | a restart serves a history without tables |
+| D7 | the metadata of all three files comes back after a restart | a kept history cannot be judged again |
+| D8 | the copy of the history a request works on holds the tables | a slice reads tables another request is using, or none |
 
 **E. The gate's nine checks.** Each has one test where a small correct history passes and one where
 a small broken one fails with a message that names what is wrong.
 
 | # | The broken history | Check |
 |---|---|---|
-| E1 | the tables' build facts differ from the per-cell file's | 1 |
+| E1 | the tables' build facts differ from the per-cell file's; the stamps differ; **the facts are missing from all three files** (which would otherwise compare as equal) | 1 |
 | E2 | a table with a year more; with one month missing; with a zero-filled month after the last | 2 |
 | E3 | a place twice in a month; a place missing in one month | 3 |
 | E4 | a negative value; a missing value | 4 |
@@ -163,6 +172,8 @@ a small broken one fails with a message that names what is wrong.
 | E12 | a month with three deaths in one type of violence, one of them outside the delivered cells | 7 must **pass**: few deaths are not judged by a ratio alone |
 | E13 | each limit of checks 7 and 8, exactly at it and just beyond | the limits are boundaries, not approximations |
 | E14 | a broken settings file for the new checks stops the service at start | a check runs without its limits |
+| E15 | the settings as shipped make checks 1 to 8 errors and name every limit | a check is made a warning, or loses its limit, and the tests with their own settings stay green |
+| E16 | a country whose recorded deaths in the tables changed much since the delivery before is listed, as a warning; a contract version not seen before is reported | what is served is never compared with what was served |
 
 **F. What is served**
 
@@ -176,8 +187,8 @@ a small broken one fails with a message that names what is wrong.
 | F6 | after a restart in that state, the same is served | a running and a restarted service differ |
 | F7 | with a new forecast and a bad table, the forecast is served without recorded deaths, and `/health` is degraded | a bad table passes quietly |
 | F8 | the forecast per country is still the cells added up | the forecast path was touched |
-| F9 | the header that names the last recorded month is the same at the three levels | the levels end in different months |
-| F10 | the recorded-deaths bulk files for regions and countries hold the tables' rows; the golden file is replaced by one worked from the small world | the bulk path differs from the slice path |
+| F9 | the recorded-deaths bulk files for regions and countries hold the tables' rows | the bulk path differs from the slice path |
+| F10 | the golden file is written by hand from the small world. Today its test writes the file anew from the code when the file is missing; that is not used for this change | the expected values come from the code under test |
 
 **G. Places** (the two ways of ADR-049 point 7; only the tests of the way the maintainer chooses
 are written)
@@ -197,8 +208,9 @@ are written)
 | H2 | for the forecast it compares all three levels, as today | the forecast's promise was dropped by mistake |
 | H3 | the smoke test fails when a country is not the sum of its regions | the remaining promise is not checked after an install |
 | H4 | the notebook that joins a recorded-deaths file to its forecast file runs on the small world | places differ between the two files and the notebook stops |
+| H5 | the read of the store before an install reports whether the newest per-cell file names its tables and both are there | the change is installed when no history can be loaded |
 
-About 60 tests. That is an estimate from this list, not a count of anything written.
+About 70 tests. That is an estimate from this list, not a count of anything written.
 
 ### 2.5 Tests that change, and tests that go
 
@@ -244,13 +256,13 @@ Ivanković 2018; C-6911, C-6913). A planted error that changes nothing a user co
 counted (Jia and Harman 2009; C-6906).
 
 Errors that must be among those planted, because each is a way this change could fail silently:
-- the tables are taken by "newest", not by stamp;
-- the stamp is compared by its first characters only;
+- the tables are taken by "newest", not by the names the per-cell file states;
+- a checksum is computed and not compared;
 - **when the tables are missing, the cells are added up** (the fallback the design forbids);
 - a check of the nine is made a warning, or its limit is moved to where it can never trip;
 - the lower limit of check 8 is removed;
-- the first-install rule is skipped; the new mark is dropped from the bulk files' names;
-- the level is left out of the store query.
+- a first-install rule is skipped; the new mark is dropped from the bulk files' names;
+- the type is left out of one of the three questions to the store.
 
 In the last epic the same audit found 39 planted errors that tests written by the author had let
 through (read from the post-mortem of 2026-12-14).
@@ -272,26 +284,31 @@ C-10088).
 | R2 | A table arrives empty, doubled, with types of violence swapped, or shifted by a month | gate check 7; test E7 |
 | R3 | The tables are the cells added up by label after all, exactly or nearly: the old method under the new name | gate check 8, lower limit; tests E8, E9 |
 | R4 | Tables and cells come from different views-datafactory builds | gate check 1; test E1 |
-| R5 | The files of two deliveries are paired | the stamp in the three names and inside each file; tests C1, C5, C6, C7 |
+| R5 | The files of two deliveries are paired, or the wrong one of two tables with the same name is taken | the per-cell file names its tables and their checksums; gate check 1; tests C1, C5, C10, C11 |
 | R6 | The service falls back to adding up cells when the tables are missing | test F4; an error planted in the audit (2.7) |
 | R7 | **The first install serves the old sums**, from bulk files built by the release before | the new mark in the files' names; test D4; a prediction written before the install |
-| R8 | A table is taken for the per-cell file | the store is asked by level; tests A1 to A3; **the order of releases**: crafdapi's filter is installed before views-postprocessing delivers a single table |
-| R9 | Two countries' rows are swapped upstream | gate check 8, upper limit, for large countries (test E10). **Not caught for two small ones: accepted.** views-datafactory compares its tables with UCDP's own country field before it publishes |
+| R8 | A table is taken for the per-cell file | the tables have a document type of their own, which today's question to the store already leaves out; tests P1, A1; the read of the real store before the install (A2) |
+| R9 | Two countries' rows are swapped upstream | gate check 8, upper limit, for large countries (test E10). For small ones only the warning that compares with the delivery before (test E16). views-datafactory compares its tables with UCDP's own country field before it publishes |
 | R10 | Deaths are placed in the wrong region of the right country | **not caught: accepted**, for the same reason |
-| R11 | views-datafactory changes what a column means, without a new version, and the numbers still look plausible | gate check 8 guards the size of the difference, not its meaning. **Not caught beyond that.** Asked of views-datafactory: to list crafdapi as a reader of these two tables, so a change is announced (Breck et al. 2017; C-10310) |
+| R11 | views-datafactory changes what a column means, without a new version, and the numbers still look plausible | gate check 8 guards the size of the difference, not its meaning. Two more signals: views-datafactory now keeps a list of who reads which column and asks each reader before a meaning changes (its issue 812, opened on this investigation's request; Breck et al. 2017, C-10310); and crafdapi reports a contract version it has not seen (test E16) |
 
 ### 3.2 Nothing served, or the service stuck
 
 | # | What goes wrong | What catches it |
 |---|---|---|
-| R12 | A per-cell file appears before its tables and the history is refused for ever | an unfinished delivery is not judged; tests C2, C3 |
-| R13 | A delivery never finishes and nobody notices | an error on `/health` after an hour; test C4 |
+| R12 | A per-cell file is uploaded before its tables | it cannot be loaded; the monitor alarms; the hourly retry asks the store again; tests C3, C8 |
+| R13 | A delivery's tables never arrive | the same, until a new delivery; the alarm stays on; tests C3, C7 |
 | R14 | The first install finds a history without tables in the disk cache and serves no recorded deaths | such a folder is loaded again; test D3 |
 | R15 | **The limits of checks 7 and 8 are wrong:** every real history is refused, or nothing is ever caught | set from the real tables, never from the small world; the run on a real delivery (2.6, point 5); tests E12, E13; looked at again after each delivery (issue #409) |
-| R16 | crafdapi's main change is released before any delivery has tables: every delivery is then unfinished | the release order of ADR-049 point 10; the prediction written before the install |
+| R16 | crafdapi's change is installed before any delivery has tables: no history can be loaded | the read of the store before the install (test H5); the release order of ADR-049 point 10 |
 | R17 | A fault in one table removes the recorded deaths at every level, the grid included | **accepted** (the price named in ADR-049 point 3). The monitor alarms; the runbook says what to do |
-| R18 | The host that runs the delivery has no credential for views-datafactory's reference files, and no delivery is made | not crafdapi's to check. The maintainer provides it. crafdapi keeps serving what it has; the existing alarm for an old forecast is the only signal |
-| R19 | The real store answers a query by level differently from the test's stand-in | **not known yet.** One line in the smoke test after the filter's install; the stand-in is built from the real interface (`tests/conftest.py`, `store_stand_in`) |
+| R18 | The host that runs the delivery has no credential for views-datafactory's reference files | views-postprocessing builds and checks all three recorded-deaths files before it uploads anything, the forecast included; so no delivery is made, and crafdapi keeps serving what it has. The maintainer provides the credential |
+| R19 | An upload breaks off after the forecast is in the store | crafdapi serves the new forecast without recorded deaths at once, `/health` degraded; test C7. This can happen today |
+| R35 | The real store treats the document type differently from the test's stand-in, which checks only that a method exists | the read of the real store before the install (A2); the tests assert the question sent (P1) |
+| R36 | **Going back to the release before** after the new one has run: the old release ignores the tables and serves the sums by label again, with no signal | a sentence in the runbook; test P7; a prediction written before any rollback |
+| R37 | **A withdrawn delivery is served again from the copy kept for restarts.** A fault in today's code, found by this review | issue #461, fixed before this change is built |
+| R38 | The alarm fires and the maintainer cannot tell from `/health` which file is missing | the message of "could not be loaded" names the per-cell file, the table and the reason; a runbook entry for each of the three reasons |
+| R39 | **The first real delivery is refused** because a limit was set from the rehearsal tables | the run of 2.6 is made on the files in the store before the install |
 
 ### 3.3 Right numbers, wrongly understood
 
@@ -314,13 +331,23 @@ C-10088).
 | R29 | The tests written by the author cannot fail | each is seen to fail first; the audit by planted errors (2.7) |
 | R30 | The gate's own sums by label (for two older checks, the record of a delivery, and check 8) are taken for served numbers by a later change | the code names them for what they are; ADR-049 point 5 says they are never served |
 | R31 | Three repositories release in the wrong order | the order is written in the build outline (Part 4) and in views-postprocessing issue 384 |
-| R32 | Two deliveries within one second get the same stamp | **accepted**: deliveries are monthly |
+| R32 | Two deliveries within one second get the same stamp | **accepted**: deliveries are monthly, and the tables are found by the names the per-cell file states, not by the stamp |
 | R33 | Recorded history later arrives as draws, and the tables' shape no longer fits | out of scope; named in ADR-049 point 11 |
-| R34 | The design's central rule (ADR-049 point 3, third version) is itself wrong | the independent review of this part |
+| R34 | The design's central rule (ADR-049 point 3) is itself wrong | three independent reviews found it wrong three times; the fourth version is traced case by case in the record, and that table is reviewed once more (3.5) |
 
-### 3.5 What an independent reviewer added
+### 3.5 What the independent reviews added
 
-*Filled in after the review.*
+Three reviewers that had not seen the author's reasoning read the design, and the third read
+Parts 2 and 3 of this report as well. What they changed:
+
+| Review | Found | Now |
+|---|---|---|
+| 1, on the design's first version | a table of zeros passed every check; leaving out places breaks "regions add up to countries"; a state with the grid served and the rest withheld does not fit the gate | checks 7 and 8; a decision for the maintainer; a history is served whole or refused whole |
+| 2, on the second version | "newest per-cell file with newest tables" fails at the first install and in three other sequences; check 8 passed a near-copy of the old method | tables named by their per-cell file; the first-install rules; check 8 with two limits |
+| 3, on the third version and this report | the waiting state "delivery not finished" was undefined in three situations; no test covered a restart in that state, one table missing, a missing set of build facts, or the shipped severities; the test named as pinning a country's value pins a region's; going back to the release before, the alarm's wording and the first real delivery were missing from this list; **today's withdrawal of a delivery is faulty** | no waiting state; tests C2 to C9, D6 to D8, E1, E15, E16, P6, P7, H5; items R35 to R39; issue #461 |
+
+**The fourth review** read only the case table of ADR-049 point 3. *Its result is added here before
+this part is merged.*
 
 ---
 

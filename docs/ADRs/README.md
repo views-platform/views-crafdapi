@@ -142,7 +142,7 @@ These must comply with the constitutional ADRs above.
   Accepted 2026-12-14. Two slots per kind of data on disk, the newest and the one served; the served one changes only when a delivery passes the gate, so a refused delivery cannot take the service down at a restart; at most two deliveries of each kind are kept, and no past versions are promised. Amends ADR-033 §6 and ADR-047 §2.
 
 - **[ADR-049](active/049_recorded_deaths_per_region_and_country_come_from_event_counts.md)** — Recorded deaths per region and country come from event counts, not from adding up cells  
-  Proposed 2026-12-15, not yet read by the maintainer, nothing built. Rests on his decision of that day (issue #433). crafdapi adds up nothing for recorded deaths: region and country numbers are served from two tables that views-datafactory counts from the events and views-postprocessing delivers; cells no longer add up to regions for recorded deaths, a history becomes three files, served whole or refused whole; regions still add up to countries; six points are marked for the maintainer.
+  Proposed 2026-12-15, not yet read by the maintainer, nothing built. Rests on his decision of that day (issue #433). crafdapi adds up nothing for recorded deaths: region and country numbers are served from two tables that views-datafactory counts from the events and views-postprocessing delivers; cells no longer add up to regions for recorded deaths, a history becomes three files, served whole or refused whole; regions still add up to countries; five points are marked for the maintainer.
 
 ---
 
