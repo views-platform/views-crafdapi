@@ -1,9 +1,7 @@
 # Recorded deaths from event counts: the investigation's report
 
-**Status on 2026-12-15:** being written story by story (epic #451, tracking issue #459). Part 2,
-the test design, and Part 3, what could go wrong, are complete. Parts 1 and 4 are added by the
-last story. **Nothing in
-this report is built.**
+**Status on 2026-12-16: complete.** Written story by story (epic #451, tracking issue #459).
+**Nothing in this report is built.**
 
 The design this report serves is ADR-049 (proposed, not yet read by the maintainer). Words such as
 *per-cell file*, *place tables*, *stamp* and *build facts* are defined there.
@@ -15,8 +13,131 @@ Every statement is *checked* (run or read on the thing itself, in this investiga
 
 ## Part 1. What was measured
 
-*Added by story 7 (#458), when the real tables exist. The measurements made so far are on issue
-#453.*
+**What was compared** (all checked on 2026-12-16; script `measure_served.py`, kept with the
+session's working files, not in the repository):
+- **the tables views-datafactory serves:** `country_month.csv` and `admin1_month.parquet` of its
+  build v1.24.1 (`build_commit` 7053031, contract 1.2.0), fetched by its session on 2026-12-16 at
+  08:05 UTC. Each file's checksum was compared with the one that session gave;
+- **the per-cell file delivered to CRAF'd on 1 December 2026** (`historical_dataset_20261201_144054`),
+  made from an earlier store, **with the old cell labels.**
+
+So every comparison of the two mixes the method (events against labels) with five weeks between
+the two builds. 1.3 shows that the five weeks changed almost nothing.
+
+### 1.1 The tables are read here the way views-datafactory means them
+
+Deaths 1989 to 2024, three types of violence together, from the served country table:
+
+| | Read here | views-datafactory's own acceptance check of the same build |
+|---|---|---|
+| United States | 3,039 | 3,039 |
+| Mexico | 141,230 | 141,230 |
+| Rwanda | 794,105 | 794,105 |
+| Burundi | 50,932 | 50,932 |
+
+### 1.2 The layout
+
+- Country table: 272 countries, every one in every month, months 109 to 564 (January 1989 to
+  December 2026), 124,032 rows. Region table: 2,975 regions, 1,356,600 rows.
+- No value is missing, negative or fractional.
+- **The last month with any UCDP death is 562 (October 2026). Months 563 and 564 hold zeros.**
+  Nothing in this build's files says so.
+- **Each country's deaths equal the sum of its regions' in all 124,032 country-months.**
+- The four made-up Azores codes are in the region table. The code -1 is in neither table.
+- Every country and region in the tables has a name in views-datafactory's two name tables.
+- The region file's own metadata carries `contract_version` and `build_commit`, and not
+  `source_digest`. views-datafactory has added it for its next contract.
+
+### 1.3 World totals: the tables and the cells agree closely
+
+January 1990 to October 2026, the months both have:
+
+| Type of violence | Cells (1 December) | Country table | Table / cells |
+|---|---|---|---|
+| State-based | 2,626,016 | 2,626,163 | 1.0001 |
+| Non-state | 415,451 | 415,475 | 1.0001 |
+| One-sided | 1,293,604 | 1,293,621 | 1.0000 |
+
+- Month by month, where a type has 50 or more deaths (441 or 442 of 442 months): the ratio lies
+  between 0.999 and 1.005 for state-based, 0.999 and 1.002 for one-sided, and 1.000 and 1.056 for
+  non-state (its worst month: 249 against 263 deaths).
+- The table holds 188 deaths more than the cells over the whole period: events outside the
+  delivered cells.
+- Events in no country at all: 380 deaths (state-based 260, one-sided 120), read from the build's
+  `index.json`.
+
+**For gate check 7:** a limit of 1% on each type's total over all months, and 10% on a month with
+50 or more deaths, would have passed this history with room and would catch a doubled, emptied,
+swapped or shifted table. These are proposed limits, not tested ones.
+
+### 1.4 Places the forecast does not know
+
+"Ours" is the per-cell file's set of places, which is also the forecast's: 202 countries and 2,432
+regions, **with the old labels.** With the corrected labels 2,497 regions have a cell (read from
+views-datafactory), so the region figures below will change with the next delivery.
+
+| | In both | Only in the tables | Deaths only in the tables, 1990 to October 2026 |
+|---|---|---|---|
+| Countries | 202 | 70 | **14** (The Gambia 11) |
+| Regions | 2,429 | 546 | **234,315, which is 5.4% of all recorded deaths** |
+
+The largest regions the forecast does not know: Kigali 84,157; Banadir (Mogadishu) 22,369;
+Damascus 12,867; Brazzaville 11,653; Maekel (Asmara) 8,685; Bujumbura 8,627; Khost 6,143.
+
+**So leaving these regions out would drop one recorded death in twenty at region level, most of
+them in capitals.** The rehearsal tables, which covered 2018 to 2026 only, had suggested 0.8%.
+
+Three of our regions are not in the tables (3232, 3262, 3265, in Viet Nam): each loses its only
+cell under the corrected labels (issue #453).
+
+### 1.5 Country by country: where the two ways of counting differ
+
+January 1990 to October 2026, cells added up by the **old** labels against the event counts:
+
+- deaths that sit under another country in the two countings: 158,626, which is 3.7% of the world
+  total. (This is half the summed differences per country. views-datafactory's 5.4% counts event
+  by event and is the more exact figure.)
+- of 103 countries with 100 or more deaths: 43 differ by more than a tenth, 15 by more than half,
+  and 6 are identical.
+
+| Country | By label | By events |
+|---|---|---|
+| Israel | 51,959 | 2,616 |
+| Palestine | 26,314 | 71,669 |
+| Democratic Republic of the Congo | 186,723 | 153,640 |
+| United States of America | 24,330 | 3,045 |
+| Burundi | 29,751 | 51,032 |
+| Mexico | 130,488 | 151,721 |
+| Rwanda | 775,869 | 794,111 |
+| Russian Federation | 32,546 | 40,533 |
+
+**For gate check 8:** these figures are for the old labels. The next delivery carries the
+corrected ones, under which Burundi's sum by label is 289,176 and Rwanda's 539,848 (read from
+views-datafactory). The share of deaths under another country will then be larger than 3.7%. **The
+limits of check 8 cannot be set from this file.** They are set in the rehearsal on the first
+delivery made with the corrected labels (2.6).
+
+### 1.6 Where recorded deaths and a forecast will not join
+
+After the change a country's recorded deaths are event counts, and its forecast is still its cells
+added up. The last 36 complete months (November 2023 to October 2026) show where the two will
+differ most at the month where one ends and the other begins:
+
+| Country | Cells added up by label | Event count |
+|---|---|---|
+| Palestine | 18,681 | 53,534 |
+| Israel | 35,002 | 151 |
+| Russian Federation | 6,944 | 15,576 |
+| Ukraine | 275,126 | 266,513 |
+| Democratic Republic of the Congo | 13,628 | 18,756 |
+| Rwanda | 4,220 | 7 |
+| United States of America | 2,415 | 6 |
+| Congo | 966 | 0 |
+
+A forecast for Israel is made from cells that hold about 35,000 recorded deaths in three years.
+The recorded deaths shown beside it will be 151. For Palestine it is the other way round. The
+recorded deaths will be right, and the forecast will still carry the labels' fault. **This is the
+most visible consequence of the change, and it is the maintainer's to weigh** (Part 4).
 
 ---
 
@@ -363,4 +484,50 @@ service does.
 
 ## Part 4. The outline of the build, and the maintainer's decisions
 
-*Added by story 7 (#458).*
+### 4.1 The outline of the build
+
+Small stories, each its own pull request. Stories 2 to 6 add tested code that nothing uses yet, so
+`development` keeps working as today until story 7 (Feathers 2004, ch. 6; C-8613, C-8614). Only
+story 7 changes what the service does (Fowler 2018, "The Two Hats"; C-8821).
+
+| # | Story | Changes behaviour? |
+|---|---|---|
+| 0 | Repair the withdrawal of a delivery (issue #461): the test first | yes, a fault |
+| 1 | Pin today's behaviour: the tests P1 to P7 of 2.2 | no, tests only |
+| 2 | The small world of 2.3 as test data | no, tests only |
+| 3 | The reader of a place table (tests B) | no, unused code |
+| 4 | Fetching the two tables a per-cell file names, with their checksums (tests C, as far as they need no loader) | no, unused code |
+| 5 | The gate's view of the tables, the nine checks and the two warnings, with their settings (tests E) | no, unused code |
+| 6 | The tables inside the history's folder in the disk cache; the rule for a folder without tables (tests D) | no, unused code |
+| 7 | **The switch:** the loader fetches three files; the checks run; a level's recorded deaths come from the tables; places, the slice route, the bulk files' new mark, the record of a delivery (tests A, C, F, G) | **yes** |
+| 8 | The checks from outside and the documents: `data_checks`, the smoke test, the notebooks, the partner guide, the data dictionary, the changelog, the runbook, the notes in ADR-046 and ADR-047 (tests H) | yes, what partners read |
+| 9 | The rehearsal on a real delivery with tables (2.6): the limits of checks 7 and 8, the list of countries of 1.6 for the guide | no, settings |
+| 10 | Release and install, with predictions written first | |
+
+- Each story with code: a code review, and an audit by planted errors (2.7).
+- Story 7 is the only large one. It is where the first three versions of the design went wrong,
+  and it gets the highest level of review the maintainer allows.
+- **Story 9 cannot start before views-postprocessing has delivered a history with tables.**
+
+**In other repositories:**
+- views-postprocessing issue 384, to be edited: the per-cell file names its tables; document type
+  `historical_table`; the stamp; the same months; all three files built and checked before any
+  upload. Its session has agreed to each.
+- views-datafactory: nothing.
+- The host that runs the delivery needs views-datafactory's credential for its reference files.
+  That is the maintainer's to provide.
+
+### 4.2 The maintainer's decisions
+
+Five, each with the proposal of ADR-049 and the number behind it.
+
+| # | Decision | Proposed | The number |
+|---|---|---|---|
+| 1 | How the two tables are told apart from the per-cell file in the store | a document type of their own, `historical_table` | the two other routes need a release in crafdapi first, or one in views-pipeline-core |
+| 2 | Places with recorded deaths and no forecast | serve them | left out, regions lose 234,315 deaths, 5.4% (1.4); countries lose 14 |
+| 3 | The first month of recorded deaths | January 1990 at every level | the tables also have 1989 |
+| 4 | Until deliveries carry the tables | keep serving the sums by label, as today | nobody holds a key |
+| 5 | The go-ahead, knowing that recorded deaths and forecast will not join for some countries | to be given by the maintainer | Israel: 151 recorded against a forecast built on 35,002 (1.6) |
+
+Decision 5 is a research question, and it may be the larger one: the same fault remains in the
+forecast per country. That is views-postprocessing issue 382, and outside this change.

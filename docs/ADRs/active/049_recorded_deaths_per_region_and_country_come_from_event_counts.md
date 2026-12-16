@@ -339,12 +339,17 @@ for check 8. That sum is never served.
 - **[maintainer] A place with recorded deaths and no forecast.** The tables hold places that have
   no grid cell of their own, because they are smaller than a cell or lie inside one that a larger
   neighbour covers. Today such a place has no row, and its deaths are served under the neighbour
-  whose label the cell carries. Measured on the rehearsal tables, 2018 to 2024, three types
-  together:
-  - countries: 70 are only in the table. They hold 1 death;
-  - regions: 535 are only in the table. They hold 9,655 deaths, 0.8% of the world's 1,138,284, all
-    but one of them inside countries the forecast does know. The largest: Banadir (Mogadishu)
-    1,975; El Nabatieh 1,735; Kapisa 1,304; Khost 1,024; Damascus 988; Beirut 446.
+  whose label the cell carries. Measured on the tables views-datafactory serves (its build
+  v1.24.1), January 1990 to October 2026, three types together, against the places of the per-cell
+  file delivered on 1 December, which has the old labels:
+  - countries: 70 are only in the table. They hold 14 deaths, 11 of them in The Gambia;
+  - regions: 546 are only in the table. They hold 234,315 deaths, **5.4% of all recorded deaths**.
+    The largest: Kigali 84,157; Banadir (Mogadishu) 22,369; Damascus 12,867; Brazzaville 11,653;
+    Maekel (Asmara) 8,685; Bujumbura 8,627.
+
+  With the corrected labels more regions have a cell (2,497 against 2,432, read from
+  views-datafactory), so the region figures will change with the next delivery. (The rehearsal
+  tables, which cover 2018 to 2026 only, had suggested 0.8%.)
 
   Two ways:
   - **Serve them (proposed).** The recorded-deaths files hold every place in the tables; the
@@ -354,7 +359,8 @@ for check 8. That sum is never served.
     issue 384. It also needs a slice route that accepts a place the forecast does not know, and a
     change to the notebook that joins a recorded-deaths file to its forecast file.
   - *Leave them out.* Nothing more is delivered. But the served regions then add up to less than
-    their country (Somalia without Mogadishu), and the promise of point 6 is not made.
+    their country (Rwanda without Kigali), one recorded death in twenty is in no region, and the
+    promise of point 6 is not made.
 - The four made-up region codes for the Azores (-3727 to -3730), which the forecast carries, are in
   the tables (checked on the rehearsal tables).
 
@@ -482,8 +488,14 @@ undefined in three situations (a new forecast in the same delivery, a restart, t
 and it found the fault in withdrawing a delivery that exists in today's code (issue #461). The
 fourth version, above, has no waiting state: the per-cell file names its tables.
 
+**Measured since, on the tables views-datafactory serves** (2026-12-16; the investigation's
+report, part 1): the tables read here reproduce its own figures exactly; each country equals the
+sum of its regions in all 124,032 country-months; the world totals of tables and cells agree
+within 0.01% per type of violence over the whole period.
+
 **Still not checked:**
-- anything on the real tables, and so every limit of checks 7 and 8;
+- the limits of check 8. They depend on the labels the next delivery carries, and are set in the
+  rehearsal on that delivery;
 - nothing in the case table of point 3 has been run. A fourth review traced it through the code
   and found that the rule holds on the paths that exist today, with three gaps, now written into
   point 3: the first install has no fallback; a damaged table could stay in a download cache; and
