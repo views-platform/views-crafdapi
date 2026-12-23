@@ -144,6 +144,9 @@ These must comply with the constitutional ADRs above.
 - **[ADR-049](active/049_recorded_deaths_per_region_and_country_come_from_event_counts.md)** — Recorded deaths per region and country come from event counts, not from adding up cells  
   Proposed 2026-12-15, not yet read by the maintainer, nothing built. Rests on his decision of that day (issue #433). crafdapi adds up nothing for recorded deaths: region and country numbers are served from two tables that views-datafactory counts from the events and views-postprocessing delivers; cells no longer add up to regions for recorded deaths, a history becomes three files, served whole or refused whole; regions still add up to countries; five points are marked for the maintainer.
 
+- **[ADR-050](active/050_a_place_is_a_set_of_shares_of_cells.md)** — A place is a set of shares of cells  
+  Proposed 2026-12-23, not yet read by the maintainer, nothing built. One table gives each cell's share of each region; a region's forecast is the share-weighted sum of its cells' draws, draw by draw, and a country the sum of its regions; recorded deaths per place are served as counted from events; one register of places. Today's labels are the special case of shares 0 and 1. Supersedes ADR-049 if accepted; four points are for the maintainer.
+
 ---
 
 ## Recommended Adoption Order
