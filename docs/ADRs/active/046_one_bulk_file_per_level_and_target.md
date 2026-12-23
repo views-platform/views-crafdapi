@@ -120,7 +120,13 @@ of columns itself. Columns, in this order (today's columns, without `{outcome}_a
 | Values, for outcome `s` | `s_p_gt0`, `s_p_gt25`, `s_p_gt100`, `s_p_gt500`, `s_p_gt1000`, `s_mean`, `s_mean_if_any`, `s_median_if_any`, `s_severe_scenario`, `n_draws` | the same | the same |
 | Count | 20 columns | 17 | 15 |
 
-What each value means is in the data dictionary; this record does not change any of them. Every
+What each value means is in the data dictionary; this record does not change any of them.
+
+> **Amended 2026-12-23 (issue #485):** a draw counts as more than `c` deaths when it rounds to more
+> than `c`, that is from `c + 0.5` upwards, in `s_p_gt{c}`, `s_mean_if_any` and `s_median_if_any`.
+> Delivered draws can be fractions, and a draw of 0.001 counted as "a death" before. `s_mean` and
+> `s_severe_scenario` are unchanged. The columns and their order are unchanged. Method version 5
+> (ADR-023); the measured change is in `reports/2026-12-23_fractional_draws_rebaseline.md`. Every
 value is a count of deaths or a chance between 0 and 1, never a logarithm or a scaled number. A
 country or region is the sum of its cells' draws, summarised afterwards; it can never be rebuilt by
 adding up the grid file's summaries.

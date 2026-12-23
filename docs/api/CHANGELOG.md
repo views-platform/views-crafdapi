@@ -3,6 +3,27 @@
 Changes that affect partners: new or removed columns, outcomes or levels, and changes to the
 ensemble or the models it combines. Newest first.
 
+## Not yet released: tiny fractions of a death no longer count as a death
+
+- **The chance of any deaths (`s_p_gt0`) and the deaths if there are any (`s_mean_if_any`,
+  `s_median_if_any`) now count a draw as a death only from 0.5 upwards,** where it rounds to one.
+  The same rule applies at every threshold: more than 25 deaths means 25.5 or more.
+- **Why:** the CRAF'd forecast spreads each country's deaths over its cells, so most cells' draws
+  include fractions such as 0.001. Each such fraction counted as a death. In the first month of
+  the December forecast every one of the 64,742 cells had a chance of state-based deaths above 0,
+  and the deaths "if there are any" were 0.1 in a typical cell.
+- **What changes, first month of the December forecast:**
+  - for grid cells, the chance of any deaths falls in almost every cell. The typical chance of
+    state-based deaths falls from 4% to 0.2%, and the typical deaths if there are any rise from
+    0.1 to about 2;
+  - for regions, the typical chance of any deaths falls from about 10% to about 4%;
+  - for countries, the chance of any deaths and the deaths if there are any do not change, because
+    a country's draws are whole numbers. The chances of more than 25 deaths and above move by at
+    most 0.03;
+  - the expected deaths (`s_mean`) and the severe case (`s_severe_scenario`) do not change
+    anywhere.
+- Method version `crafdapi-methodology/5`. Details: `reports/2026-12-23_fractional_draws_rebaseline.md`.
+
 ## 2026-12-14 (release 0.13.0): the forecast's first month has an accurate name
 
 - **Renamed:** the bulk-file header `X-Forecast-Made-In` is now `X-Forecast-First-Month`, and the

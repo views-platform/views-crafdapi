@@ -154,6 +154,27 @@ def test_a_target_month_with_too_few_cells_with_deaths_fails():
     assert len(found) == 2 and all("pred_lr_ged_ns" in f and "only 0 cells" in f for f in found)
 
 
+def test_a_target_month_of_tiny_fractions_has_no_cells_with_deaths():
+    """#485: a draw of 0.001 is not a death. A target whose every draw is a tiny fraction is as
+    empty as one of zeros, and fails the same way."""
+    check = c.no_target_month_is_all_zero
+    def fractional_ns(target, n, d):
+        out = np.full((n, d), 0.001 if target == "pred_lr_ged_ns" else 0.0)
+        if target != "pred_lr_ged_ns":
+            out[:, 0] = 5.0
+        return out
+    found = check(b.delivery(b.forecast(cells=4, values=fractional_ns)), limits(check, fewest_cells=1))
+    assert len(found) == 2 and all("pred_lr_ged_ns" in f and "only 0 cells" in f for f in found)
+
+
+def test_a_draw_of_exactly_one_half_counts_as_a_death():
+    """0.5 rounds to one death, so a target whose draws are 0.5 has cells with deaths."""
+    check = c.no_target_month_is_all_zero
+    found = check(b.delivery(b.forecast(cells=4, values=lambda t, n, d: np.full((n, d), 0.5))),
+                  limits(check, fewest_cells=4))
+    assert found == []
+
+
 def test_cells_with_missing_draws_are_reported():
     check = c.few_rows_without_usable_draws
     assert check(b.delivery(), limits(check)) == []

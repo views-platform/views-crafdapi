@@ -26,6 +26,32 @@ def test_the_chances_count_draws_strictly_above_the_threshold():
     assert [r[f"p_gt{c}"] for c in schema.EXCEEDANCE_THRESHOLDS] == [0.8, 0.7, 0.5, 0.3, 0.1]
 
 
+def test_a_fractional_draw_counts_as_more_than_c_deaths_only_from_c_plus_one_half():
+    """#485: a delivered draw can be a fraction. A draw of 0.001 is not a death; 0.5 rounds to
+    one. The same at every threshold: 25.4 is not more than 25 deaths, 25.5 is."""
+    r = _one([0.001, 0.2, 0.49, 0.5, 0.9, 25.4, 25.5, 100.4, 100.5, 3.0])
+    assert r["p_gt0"] == pytest.approx(0.7)       # 0.5, 0.9, 25.4, 25.5, 100.4, 100.5, 3.0
+    assert r["p_gt25"] == pytest.approx(0.3)      # 25.5, 100.4, 100.5
+    assert r["p_gt100"] == pytest.approx(0.1)     # 100.5
+
+
+def test_the_if_any_summaries_average_the_draws_as_delivered_over_those_counting_as_a_death():
+    """Only the counting rounds: the values averaged are the draws themselves, and `mean` is
+    over every draw, fractions included."""
+    r = _one([0.001, 0.2, 0.6, 2.6, 7.0])
+    assert r["mean_if_any"] == pytest.approx((0.6 + 2.6 + 7.0) / 3)   # rounded would be 11 / 3
+    assert r["median_if_any"] == pytest.approx(2.6)
+    assert r["mean"] == pytest.approx((0.001 + 0.2 + 0.6 + 2.6 + 7.0) / 5)
+
+
+def test_a_row_of_tiny_fractions_has_no_chance_of_any_deaths():
+    """The case #485 measured: every draw above 0 and none near one death."""
+    r = _one([0.0, 0.001, 0.002, 0.01] * 10)
+    assert r["p_gt0"] == 0
+    assert np.isnan(r["mean_if_any"]) and np.isnan(r["median_if_any"])
+    assert r["mean"] == pytest.approx(0.00325)
+
+
 def test_mean_is_over_all_draws_and_the_if_any_summaries_over_draws_above_zero():
     r = _one([0, 0, 0, 0, 0, 0, 1, 3, 10, 100])
     assert r["mean"] == pytest.approx(11.4)

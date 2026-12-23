@@ -39,14 +39,14 @@ def month_of(month_id: int) -> str:
 
 
 def from_shard(path: str, month_id: int) -> pd.DataFrame:
-    """Per grid cell: mean of the draws, share of draws above 0, number of draws. The shard's own
-    `time` column must be the month its name says."""
+    """Per grid cell: mean of the draws, share of draws counting as a death (0.5 or more, #485),
+    number of draws. The shard's own `time` column must be the month its name says."""
     table = pq.read_table(path, columns=["time", "unit", "value"]).to_pandas()
     months = set(table["time"].unique())
     if months != {month_id}:
         raise ValueError(f"the shard holds months {sorted(months)}, its name says {month_id}")
     by_cell = table.groupby("unit")["value"]
-    any_deaths = (table["value"] > 0).groupby(table["unit"])
+    any_deaths = (table["value"] >= 0.5).groupby(table["unit"])
     return pd.DataFrame({"mean": by_cell.mean(), "p_gt0": any_deaths.mean(), "n_draws": by_cell.size()})
 
 

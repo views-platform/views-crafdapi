@@ -8,10 +8,10 @@ real forecast.
 Per outcome `s` (`sb`, `ns`, `os`), computed from the draws of one place and month:
 
 - `s_p_gt0`, `s_p_gt25`, `s_p_gt100`, `s_p_gt500`, `s_p_gt1000`: the chance of more than that
-  many deaths;
+  many deaths, a draw counting as more than `c` from `c + 0.5` upwards (#485);
 - `s_mean`: the average over all draws;
-- `s_mean_if_any`, `s_median_if_any`: the average and the middle value over the draws with at
-  least one death;
+- `s_mean_if_any`, `s_median_if_any`: the average and the middle value over the draws that count
+  as at least one death (0.5 or more);
 - `s_severe_scenario`: the average of the worst 5% of draws, empty below 20 usable draws;
 - `s_n_draws`: how many usable draws the row's summaries come from (served as `n_draws` in a
   one-outcome table);

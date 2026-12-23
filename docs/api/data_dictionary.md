@@ -90,7 +90,7 @@ outcomes, each with its own set of columns. Every such change is recorded in the
 | `s_p_gt0` | The chance of any deaths at all. | probability, 0 to 1 |
 | `s_p_gt25`, `s_p_gt100`, `s_p_gt500`, `s_p_gt1000` | The chance of more than 25, 100, 500 or 1,000 deaths. | probability, 0 to 1 |
 | `s_mean` | The expected number of deaths: the average over all draws, including those with no deaths. | deaths |
-| `s_mean_if_any`, `s_median_if_any` | How many deaths there would be if there are any: the average and the middle value over the draws with at least one death. | deaths |
+| `s_mean_if_any`, `s_median_if_any` | How many deaths there would be if there are any: the average and the middle value over the draws that count as at least one death (see "How a draw is counted" below). | deaths |
 | `s_severe_scenario` | The average of the worst 5% of the draws: what a bad month could realistically look like. Empty when there are fewer than 20 usable draws, because the worst 5% would then be a single draw. | deaths |
 | `s_actual` | The recorded number of deaths, for months before the forecast (see "Recorded deaths" below). In the recorded-deaths file only; in a slice it is empty for the forecast's months. | deaths |
 
@@ -99,6 +99,13 @@ And one column for the whole row:
 | Column | What it is |
 |---|---|
 | `n_draws` | How many usable draws this row's summaries were computed from. The more draws, the more precise the chances and the severe case. |
+
+**How a draw is counted.** A draw counts as more than a number of deaths when it rounds to more
+than that number: a draw of 0.5 or more counts as at least one death, a draw of 25.5 or more as
+more than 25. A draw can be a fraction, such as 0.001, because the forecast spreads each country's
+deaths over its cells; such a draw is not a death. Only the counting rounds: `s_mean`,
+`s_mean_if_any`, `s_median_if_any` and `s_severe_scenario` average the draws as they are. Since
+2026-12-23 (see the [changelog](CHANGELOG.md)).
 
 **Why these thresholds.** 25, 100, 500 and 1,000 deaths are edges of the bins VIEWS uses to score
 monthly forecasts for each place, in its Prediction Challenge (Hegre, Vesco, Colaresi et al. 2025,
@@ -113,7 +120,7 @@ battle-related deaths, which is per year, not per month.
   17 and the other about 41. Read `s_p_gt0` with `s_mean_if_any`.
 - **The chances always go down as the number goes up:** `s_p_gt0` is at least `s_p_gt25`, which is
   at least `s_p_gt100`, and so on. You can use this as a check.
-- **A chance of 0 means that no draw went above that number.** It does not mean it is impossible.
+- **A chance of 0 means that no draw counted as more than that number.** It does not mean it is impossible.
   The smallest chance above 0 is one divided by `n_draws`.
 - **Empty means no answer, not zero.** If a place and month has no usable draws, its summaries are
   empty, never 0.

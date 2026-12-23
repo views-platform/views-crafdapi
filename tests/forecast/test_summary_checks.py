@@ -29,9 +29,29 @@ def test_a_chance_rising_with_the_threshold_is_refused():
         check_summaries(_table(sb_p_gt100=[0.3, 0.0]), "sb")
 
 
-def test_a_mean_that_is_not_chance_times_mean_if_any_is_refused():
-    with pytest.raises(ValueError, match="sb_mean is not sb_p_gt0 x sb_mean_if_any"):
+def test_a_mean_too_far_above_chance_times_mean_if_any_is_refused():
+    """p_gt0 0.5 x mean_if_any 40 = 20; the draws not counting as a death (half of them, each
+    below 0.5) can add less than 0.25. 21 is impossible."""
+    with pytest.raises(ValueError, match="sb_mean minus sb_p_gt0 x sb_mean_if_any is outside"):
         check_summaries(_table(sb_mean=[21.0, 0.0]), "sb")
+
+
+def test_a_mean_just_above_the_bound_is_refused():
+    """The bound is 0.5 x (1 - p_gt0) = 0.25 here; a gap of 0.3 is just above it. A bound of 0.5
+    or of 1 x (1 - p_gt0) would let it through."""
+    with pytest.raises(ValueError, match="sb_mean minus sb_p_gt0 x sb_mean_if_any is outside"):
+        check_summaries(_table(sb_mean=[20.3, 0.0]), "sb")
+
+
+def test_a_mean_below_chance_times_mean_if_any_is_refused():
+    with pytest.raises(ValueError, match="sb_mean minus sb_p_gt0 x sb_mean_if_any is outside"):
+        check_summaries(_table(sb_mean=[19.9, 0.0]), "sb")
+
+
+def test_fractional_draws_below_one_half_may_add_to_the_mean():
+    """#485: draws below 0.5 do not count as a death but are in the mean. Here they add 0.2,
+    under the bound of 0.5 x (1 - 0.5) = 0.25."""
+    check_summaries(_table(sb_mean=[20.2, 0.0]), "sb")
 
 
 def test_empty_values_are_skipped_not_read_as_zero():

@@ -39,9 +39,9 @@ class TestEndToEndGoldenValues:
         result = ds.summarize()
         for cell, d in zip((100001, 100002), draws):
             d = d.astype(np.float32).astype(np.float64)   # as stored
-            any_ = d[d > 0]
+            any_ = d[d >= 0.5]                              # a draw counts as a death from 0.5 (#485)
             expected = {
-                "p_gt0": (d > 0).mean(), "p_gt25": (d > 25).mean(), "mean": d.mean(),
+                "p_gt0": (d >= 0.5).mean(), "p_gt25": (d >= 25.5).mean(), "mean": d.mean(),
                 "mean_if_any": any_.mean(), "median_if_any": np.median(any_),
                 "severe_scenario": np.sort(d)[-50:].mean(), "n_draws": 1000,
             }
@@ -92,14 +92,15 @@ class TestFloat32PrecisionIntegration:
                 )
 
     def test_float32_near_zero_draws_keep_their_order(self):
-        """Tiny positive draws stay positive and ordered at float32: every draw counts as
-        "any deaths", and the severe case sits above the mean."""
+        """Tiny positive draws stay positive and ordered at float32: the severe case sits above
+        the mean, which stays above 0. None of them counts as a death (each is far below 0.5,
+        #485), so the chance of any deaths is 0."""
         rng = np.random.default_rng(99)
         tiny = [rng.exponential(0.001, 1000) for _ in range(2)]
         ds = self._make_fao_dataset(rng, tiny)
         result = ds.summarize()
         for idx in result.index:
-            assert result.loc[idx, "pred_test_p_gt0"] == 1.0
+            assert result.loc[idx, "pred_test_p_gt0"] == 0.0
             assert result.loc[idx, "pred_test_severe_scenario"] > result.loc[idx, "pred_test_mean"] > 0
 
     def test_float32_large_values_no_overflow(self):

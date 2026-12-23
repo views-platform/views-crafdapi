@@ -18,6 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from views_crafdapi.forecast.serialize import outcome_table, schema
+from views_crafdapi.forecast.summarize.draws import HALF_A_DEATH
 
 _MONTH, _CELL = "month_id", "priogrid_id"
 _COUNTRY = schema.IDENTITY_SOURCE["country_code"]
@@ -84,7 +85,7 @@ class ForecastView:
                     cells=draws.shape[0],
                     draws_per_cell=draws.shape[1],
                     largest=float(np.max(draws, where=finite, initial=0.0)),
-                    cells_with_any_deaths=int(np.count_nonzero(np.any(usable > 0, axis=1))),
+                    cells_with_any_deaths=int(np.count_nonzero(np.any(usable >= HALF_A_DEATH, axis=1))),
                     cells_not_all_finite=int(np.count_nonzero(~np.all(finite, axis=1))),
                     expected_deaths_by_country=_totals_by_country(
                         usable.mean(axis=1), self.rows.country_of_row[self.rows.rows_of(month)]),
@@ -99,7 +100,7 @@ class MonthSummary:
     cells: int
     draws_per_cell: int
     largest: float                 # the largest finite draw
-    cells_with_any_deaths: int     # cells with at least one draw above 0
+    cells_with_any_deaths: int     # cells with at least one draw counting as a death (0.5 or more, #485)
     cells_not_all_finite: int      # cells with at least one missing or infinite draw
     expected_deaths_by_country: dict   # country code -> the sum of its cells' mean draws
 

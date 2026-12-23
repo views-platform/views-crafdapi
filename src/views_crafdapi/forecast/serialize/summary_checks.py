@@ -5,9 +5,13 @@ one means the reduction or the table assembly is wrong, so the table is refused 
 served:
 
 - the chances fall as the threshold rises: `p_gt0 >= p_gt25 >= p_gt100 >= p_gt500 >= p_gt1000`;
-- the average is the chance of any deaths times the average if any:
-  `mean = p_gt0 x mean_if_any`, wherever both are defined (draws are never negative; ingest
-  refuses negative draws, C-72).
+- the average is the chance of any deaths times the average if any, plus what the draws that do
+  not count as a death add: `0 <= mean - p_gt0 x mean_if_any < 0.5 x (1 - p_gt0)`, wherever all
+  three are defined. A draw counts as a death from 0.5 upwards (`summarize.draws`, #485), so each
+  draw left out adds less than 0.5; draws are never negative (ingest refuses negative draws). On
+  whole-number draws the gap is 0. The check cannot tell which draws were whole, so it is looser
+  than before #485: an assembly fault that moves `mean` by less than `0.5 x (1 - p_gt0)` now
+  passes.
 
 Empty values are skipped, never read as 0. `n_draws`, a count, takes part in neither check: a
 count says nothing about whether a month has data.
@@ -19,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from views_crafdapi.forecast.serialize import schema
+from views_crafdapi.forecast.summarize.draws import HALF_A_DEATH
 
 
 def check_summaries(table: pd.DataFrame, series: str) -> None:
@@ -36,6 +41,11 @@ def check_summaries(table: pd.DataFrame, series: str) -> None:
     if all(c in table.columns for c in needed):
         mean, p_any, if_any = (table[c].to_numpy(dtype=float) for c in needed)
         both = ~np.isnan(mean) & ~np.isnan(p_any) & ~np.isnan(if_any)
-        broken = both & ~np.isclose(mean, p_any * if_any, rtol=1e-9, atol=1e-9)
+        gap = mean - p_any * if_any
+        slack = 1e-9 * np.maximum(1.0, np.abs(mean))
+        broken = both & ((gap < -slack) | (gap >= HALF_A_DEATH * (1 - p_any) + slack))
         if broken.any():
-            raise ValueError(f"{needed[0]} is not {needed[1]} x {needed[2]} in {int(broken.sum())} rows")
+            raise ValueError(
+                f"{needed[0]} minus {needed[1]} x {needed[2]} is outside [0, 0.5 x (1 - {needed[1]})) "
+                f"in {int(broken.sum())} rows"
+            )
