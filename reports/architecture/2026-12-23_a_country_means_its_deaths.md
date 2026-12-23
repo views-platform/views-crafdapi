@@ -89,10 +89,14 @@ recorded deaths in the three years to October 2026 by label, 151 by events (chec
 carries that fault into the future. A table of event counts cannot repair the forecast, because a
 forecast has no events.
 
-**E4. Regions add up to countries, and countries to the world: inside crafdapi yes; against UCDP's
-world, no.**
-- Inside crafdapi, a cell's country is its region's country, so regions add up to countries by
-  construction (checked: `forecast/geography/metadata_table.py`).
+**E4. Regions add up to countries, and countries to the world: only if the delivery's labels nest;
+against UCDP's world, no.**
+- A cell's country and its region are read from two separate labels (`admin1_gaul0_code` and
+  `admin1_gaul1_code`; checked: `forecast/geography/metadata_table.py`, `LEVELS`). Regions add up to
+  countries only if every region's cells carry one country, which nothing checks. A region whose
+  cells name two countries makes every admin-1 request fail at the moment it is asked
+  (`outcome_table.place_identity`). *Corrected on 2026-12-23: the first version of this part said
+  "by construction", which is not what the code does (found by the review of ADR-050).*
 - The world is short: 188 recorded deaths since 1990 lie outside the 64,742 delivered cells, and 380
   more lie in no country at all (checked against the event table; the 380 read from its `index.json`).
 - The world totals per month differ from the event table's in 48 of 442 months, net 188 deaths, at
@@ -143,7 +147,7 @@ another way than the cells, does not affect this run; it would affect the next r
 | E1 | no | 70 countries, 682 regions, 7 UN members without rows |
 | E2 | no | Burundi 1994: 244 against 784; 3.7% to 5.4% of deaths under another country |
 | E3 | same territory, wrong for both | Israel's forecast built on cells with 35,002 recorded deaths by label, 151 by events |
-| E4 | inside yes, world no | 188 deaths outside cells, 380 in no country; 48 of 442 months differ |
+| E4 | only if the labels nest (unchecked); world no | 188 deaths outside cells, 380 in no country; 48 of 442 months differ |
 | E5 | **yes** | chances from summed draws |
 | E6 | yes, with a silent edge | unknown places dropped without a word |
 | E7 | partly | seven placeholder ISO3 codes unstated |
