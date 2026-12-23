@@ -1,6 +1,6 @@
 # ADR-050: A place is a set of shares of cells
 
-**Status:** Proposed by a session on 2026-12-23, rewritten the same day after an independent review
+**Status:** Proposed by a session on 2026-12-23, rewritten the same day after two independent reviews
 against the code (see "How this record was checked"). **Not yet read by the maintainer.** Nothing
 here is built. Five points are his to decide and are marked **[maintainer]**. One number is still
 being measured: which kind of share best reproduces the recorded truth (issue #478). The design does
@@ -86,8 +86,9 @@ The geography of a delivery is one table: cell, region, country, share.
   applied to them, the summing matrix of hierarchical forecasting generalised to fractions (Hyndman
   et al. 2011, C-2608; proportional allocation, Gotway and Young 2002, C-4676).
 - **The grid level does not use it.** A cell's values are served per cell, as today. A grid row's
-  region and country columns name the region and country that hold the largest share of the cell,
-  which on the basis label is the label, as today.
+  region column names the region that holds the largest share of the cell, and its country column
+  names that region's country, so the two never contradict each other. On the basis label this is
+  the label, as today.
 
 ### 2. The forecast for a place is one weighted sum inside each draw
 
@@ -97,16 +98,16 @@ gives a draw of the mapped distribution (Panagiotelis et al. 2023, C-1546), so t
 (E5).
 
 - **On the basis label** the weights are 0 and 1, and the result is today's: the same cells summed in
-  the same order.
-- **Sums in 64-bit floating point** once shares are fractional. On the label basis a 64-bit sum equals
-  today's 32-bit sum exactly when every draw is a whole number and each place's sum stays below
-  16,777,216 per draw; step 1 pins both conditions on real deliveries.
-- **"At least one death" means a draw of 1 or more.** With fractional draws a draw of 0.02 would
-  otherwise count as "a death", and the summaries that mean "over the draws with at least one death"
-  (`p_gt0`, `mean_if_any`, `median_if_any`) would drift towards tiny values. On the label basis a draw
-  above 0 is a draw of 1 or more, so nothing changes there. The other thresholds (more than 25, 100,
-  500 and 1,000) stay as they are. The relation `mean = p_gt0 × mean_if_any`, checked today, then
-  holds only as an inequality, and the check changes with it. The effect is measured in issue #479.
+  the same order, in the same 32-bit floating point as today.
+- **The draws are already fractions today.** On the served run of 2026-12-01, 31 million of 597
+  million sampled draws are fractions (checked on 2026-12-23; issue #485), because the run is
+  reconciled, meaning its cells were scaled. So today's 32-bit sums are not exact, and a 64-bit sum would
+  change the last digits. Moving to 64-bit sums is therefore not part of the structural step; it is
+  its own step, with the change measured and dated.
+- **What "at least one death" means is not decided here.** Fractional draws already make every
+  served cell's chance of any deaths positive (issue #485). That is a fault of today's summaries,
+  for every level, the grid included, and it is decided in issue #485. Shares make more fractions,
+  so the effect at places is measured in issue #479; this record follows whatever rule #485 sets.
 
 ### 3. Recorded deaths per place are served as counted
 
@@ -117,12 +118,21 @@ So recorded deaths and the forecast are made in two ways: one from events, one f
 basis label they cover different territory at borders; on a better basis they come closer. How close
 is the measurement of issue #478, and the analyst is told it per country (point 7).
 
+**Between step 3 and step 4 this is the design rejected under "Two other designs considered":**
+recorded deaths from events beside a forecast on labels, as in views-faoapi today. At Israel, for
+example, the forecast's cells hold 35,002 recorded deaths by label over three years, and the event
+counts hold 151. How long that lasts depends on reconciliation (section 6). Meanwhile the only
+remedy is to tell the analyst the gap, per country.
+
 ### 4. The register of places
 
 One register per delivery, keyed by the GAUL code. Its rules follow views-faoapi's ADR-047; its code
 is crafdapi's own (views-faoapi's is written on pandas, which crafdapi does not take into new code):
 - **the places:** every place the share table or the event counts name, with its name and ISO3 from
-  views-datafactory's list of places, whether or not it has coverage (E1);
+  views-datafactory's list of places, whether or not it has coverage (E1). Today three regions the
+  cells carry are missing from that list: Viet Nam's 3232, 3262 and 3265 (checked on 2026-12-23,
+  list of build v1.24.1). Until the list carries them, the register records them as problems and the
+  gate refuses every delivery, so step 3 waits for views-datafactory to add them;
 - **coverage** as defined above: 0 means no forecast is made there; 0.5 means half a cell's worth;
 - **ISO3** served for one country at most: AUS for Australia, PYF for French Polynesia, the shared
   placeholders xFR and xUK for none;
@@ -144,6 +154,8 @@ is crafdapi's own (views-faoapi's is written on pandas, which crafdapi does not 
   them (Hohpe and Woolf 2003; C-6579). views-faoapi can read the same files.
 - The share table says its basis, so a receiver can tell a label table from an area table (a format
   indicator; Hohpe and Woolf, C-6631).
+- crafdapi reads the new files through the same store reader as the forecast and the history, as
+  files the delivery declares. There is no second path to storage.
 - **[maintainer]** views-datafactory publishing the share table and the list of places widens its
   interface by two tables. Its ADR-058 names the share table as the way to split border cells.
 
@@ -174,7 +186,7 @@ The data dictionary and the partner guide state, with numbers from the report:
   (issue #478);
 - what a grid row's region and country columns mean: the place holding most of the cell, so summing
   grid rows by them does not give a region's or country's figure;
-- what "at least one death" means for a place made of shares;
+- what "at least one death" means, as issue #485 decides it;
 - whether the forecast is reconciled, and to what;
 - the 380 recorded deaths that lie in no country, and the deaths outside the forecast's cells;
 - join on the GAUL code; the ISO3 codes served, and the placeholders;
@@ -214,7 +226,7 @@ today; converted to 64-bit, 530 MB; the weighted gather, done in blocks, bounded
 Today's grid summaries already hold about 1.6 GB of 64-bit arrays per month (`summarize_draws`,
 scaled from its 128-draw figure). Measured in issue #479 before anything is built.
 
-**What it replaces:** `outcome_table.place_identity` and its ISO3 rule; the place parts of
+**What it replaces** (over steps 2 to 4): `outcome_table.place_identity` and its ISO3 rule; the place parts of
 `schema.IDENTITY_SOURCE`; `geography/metadata_table.py` (`LEVELS`, `resolve_level_cells`);
 `reduction.encode_level_codes` and the level grouping in `joint_sum_to_level`; the level aggregation
 of `ForecastDataset` (`_get_pg_cells`, `_aggregate_distributions`, `_frame_native_joint_sum`);
@@ -225,24 +237,30 @@ and the smoke test's coverage check (rewritten for shares and event counts in st
 
 ## The gate
 
-New checks, each with the part of the delivery it refuses:
+New checks, each with the step that adds it and the part of the delivery it refuses. A refused part
+keeps the delivery already served in its place (after a restart, the copy kept under ADR-048).
 
-| Check | Refuses | Meanwhile served |
+| Check | Added in | Refuses |
 |---|---|---|
-| `geography_agrees`: the register records no problem | the forecast (its places are wrong) | the kept delivery (ADR-048), with its own geography |
-| the share table and the event counts come from the same views-datafactory build | both | the kept delivery |
-| the event counts: every place known, regions add up to countries, the per-cell file's months, world totals within 1% of the cells' over the whole record (views-faoapi's checks) | the history | the forecast, without recorded deaths, as for any refused history |
-| **the old method under a new name:** on the same shares, the event counts and the per-cell recorded deaths differ country by country within limits measured for that basis | the history | as above |
+| `geography_agrees`: the register records no problem (a region in two countries, a code with two names, a forecast cell without a share, shares that do not add up to one) | step 2 | the forecast |
+| the event counts: every place is in the register of the forecast they are served with; regions add up to countries; the per-cell file's months; world totals within 1% of the cells' over the whole record (views-faoapi's checks) | step 3 | the history |
 
-- The last check adds up per-cell recorded deaths through the shares **inside the gate**, for the
-  comparison only; that sum is never served. Its limits are measured for each basis (issue #478):
-  on the label basis a table that is secretly the label sums differs by 0 and is caught; on the area
-  basis the limits are different.
-- The copy kept for restarts (ADR-048) keeps the share table and the register with the forecast, and
-  the event counts with the recorded deaths, so a kept delivery is judged with its own geography.
+- **Step 2 adds `geography_agrees` without changing what is served:** on the current delivery no
+  region's cells name two countries (checked on 2026-12-23, 2,432 regions). Today such a delivery
+  would fail only admin-1 requests, at the moment they are asked; from step 2 it is refused when it
+  arrives.
+- **The event counts are checked against the register they are served with,** not against a build
+  number. So when a new forecast is served beside a kept history, the history check runs again on
+  the new register, and refuses if a place no longer fits.
+- Refusing the history also withholds the per-cell recorded deaths, although the grid does not use
+  the event counts. One part per set of files keeps the gate as it is.
 - The checks that read cell labels (`every_cell_has_a_place`, `places_are_the_same_every_month`,
-  `same_cells_in_both`) stay while the basis is label and are replaced by `geography_agrees` when the
-  share table comes from views-datafactory.
+  `same_cells_in_both`) stay while the basis is label and are removed in step 4, when the share table
+  comes from views-datafactory.
+- **Not adopted:** a check that the event counts are not secretly cells added up by label. Per
+  country it would refuse every country whose deaths legitimately match, such as islands; and on an
+  area basis no measurement shows it can tell the two apart. Where the event counts come from is
+  views-datafactory's to guarantee, and views-faoapi's checks above cover the rest.
 
 ## Two other designs considered
 
@@ -255,19 +273,24 @@ New checks, each with the part of the delivery it refuses:
 
 ## How it is built, in steps
 
-1. **Characterisation:** tests that pin today's served numbers on real deliveries (Feathers 2004,
-   ch. 13; C-8602), and the two conditions under which 64-bit sums equal today's.
+Each step is one kind of change (Fowler 2018, "two hats"; C-8821).
+
+1. **Characterisation:** tests that pin today's served numbers on real deliveries, computed with
+   today's 32-bit arithmetic (Feathers 2004, ch. 13; C-8602).
 2. **The code, numbers unchanged.** `places` built; the share table on the basis label made from the
    cells' own labels; the register built from the cells' labels with today's ISO3 rule (the one most
-   of a country's cells carry). Every forecast route and file switched to it. Recorded deaths are not
-   touched in this step. The pinned numbers must not change by one digit. A structural change only
-   (Fowler 2018, "two hats"; C-8821).
-3. **Recorded deaths from the event counts,** and the register from views-datafactory's list of
-   places: every place becomes a row (E1); names and ISO3 follow the list. The data checks and the
-   smoke test change with it.
+   of a country's cells carry); every forecast route and file switched to it, summing in 32-bit in
+   the same order as today; `geography_agrees` added. Recorded deaths, columns and headers are not
+   touched. The pinned numbers must not change by one digit.
+3. **Recorded deaths from the event counts.** The register from views-datafactory's list of places:
+   every place becomes a row (E1); names and ISO3 follow the list; the coverage column and the
+   response headers naming the basis and the build are added; the event-count checks of the gate;
+   the data checks and the smoke test change with it. Needs: views-datafactory's list carrying
+   Viet Nam's three regions; views-postprocessing delivering the list and the event counts;
+   decision 2.
 4. **The share table on the measured basis,** once views-datafactory publishes it and the maintainer
-   has decided the basis and reconciliation (section 6). The forecast's numbers change; the label
-   checks are retired.
+   has decided the basis (decision 3) and reconciliation (decision 4). Sums in 64-bit. The forecast's
+   numbers change; the label checks of the gate are removed.
 5. **The documents and the partner guide,** with each step's changelog entry.
 
 ## Decisions for the maintainer
@@ -296,8 +319,8 @@ All citations were read from the claims in the maintainer's library, not from th
 An independent reviewer read the first version against the code on 2026-12-23. It found two
 blockers, both corrected above: step 2 would have changed the served places (now the register comes
 from the cells' labels in step 2 and from views-datafactory's list in step 3); and the record said
-nothing of reconciliation (now section 6). It also found: 32-bit against 64-bit sums (conditions now
-stated); recorded deaths changed in step 2 (now left to step 3); a cell's country and region read
+nothing of reconciliation (now section 6). It also found: 32-bit against 64-bit sums (settled by
+the second review, below); recorded deaths changed in step 2 (now left to step 3); a cell's country and region read
 from two separate labels, which the investigation's report had wrongly called "by construction" (now
 point 1 refuses a region in two countries, and the report is corrected); the error model (now
 "record, the gate decides"); the gate's parts, the kept copy and the old label checks (now the table
@@ -306,8 +329,26 @@ fractional draws do to `mean_if_any` and `median_if_any` (now "at least one deat
 or more); the grid rows' place columns (now the place holding most of the cell); a "same build"
 check that needed data no forecast file carries (now between views-datafactory's own files).
 
-**Not yet checked:** the rewritten record has not been reviewed again; the memory and the effect of
-fractional draws are estimates until issue #479 measures them.
+A second independent review read the rewrite on 2026-12-23. It found no fault in step 2's numbers,
+on the condition that the draws are whole. Checked on data, they are not (issue #485). Step 2 now
+keeps today's 32-bit sums, and 64-bit sums move to step 4. It also found:
+- no step in which the register's problems start refusing deliveries (now `geography_agrees` arrives in step 2, and
+  on the current delivery it refuses nothing, checked);
+- step 3's dependencies unstated (now listed, including Viet Nam's three regions missing from the
+  list, checked);
+- "at least one death" decided before it was measured, and silent on the grid (now left to issue
+  #485, for every level);
+- a gate check that could not be built (now dropped, with the reason);
+- a same-build check that the loader's separate parts would break (now the event counts are checked
+  against the register they are served with);
+- the column and headers in no step (now step 3);
+- grid rows naming a region outside their country (now the largest region and its country);
+- the interim state between steps 3 and 4 unstated (now said under section 3);
+- the reading of the new files unspecified (now the same store reader, no second path).
+
+**Not yet checked:** the record after the second review has not been reviewed a third time; the
+memory figures and the effect of shares on the summaries are estimates until issue #479 measures
+them.
 
 ## Consequences
 
@@ -321,7 +362,7 @@ fractional draws are estimates until issue #479 measures them.
 **Costs and risks:**
 - Two more tables in the delivery, owned upstream.
 - A forecast on shares no longer equals a reconciled country total (section 6).
-- "At least one death" is redefined for places made of shares; analysts must be told.
+- Shares make more fractional draws, which the rule of issue #485 must handle at places too.
 - Until views-datafactory publishes the tables, only the code improves (step 2) and the recorded
   deaths (step 3), not the forecast's territory.
 
