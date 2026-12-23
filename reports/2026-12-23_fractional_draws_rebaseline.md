@@ -109,5 +109,5 @@ draw is counted".
 
 ## Sign-off
 
-The maintainer approved the approach on 2026-12-23 (issue #485). Under ADR-023, the change still
-needs his sign-off in the pull request, naming it as a re-baseline, before it is merged.
+The maintainer approved the approach on 2026-12-23 (issue #485) and signed the change off as a
+re-baseline the same day (pull request #487).
