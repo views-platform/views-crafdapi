@@ -1,6 +1,6 @@
 # A country's number means the deaths in that country: the investigation's report
 
-**Status:** being written story by story (epic #475). Part 1 is complete. **Nothing in this report
+**Status:** being written story by story (epic #475). Parts 1 and 4 are complete. **Nothing in this report
 is built.**
 
 Every statement is *checked* (run or read on the thing itself, in this investigation), *read* (taken
@@ -162,4 +162,66 @@ another way than the cells, does not affect this run; it would affect the next r
 
 ## Part 4. The places, the codes and the world totals
 
-*Added by story 5 (#480).*
+All checked on 2026-12-23 (script `places_codes_totals.py`, kept with the session's working files),
+on views-datafactory's served tables of build v1.24.1 (its country and region tables and its two
+name tables) against the per-cell file of 2026-12-01, January 1990 to October 2026, three types of
+violence together. GAUL's lists differ a little between views-datafactory's builds: this build lists
+2,975 regions; its contract 1.5.0 lists 3,110 (read, from this investigation's search).
+
+### 4.1 The places
+
+| | GAUL lists | With a delivered cell today | Without | Deaths in those without |
+|---|---|---|---|---|
+| Countries | 272 | 202 | 70 | **14**: The Gambia 11, a disputed area 2, Puerto Rico 1 |
+| Regions | 2,975 | 2,432 (3 of them not in this build's list) | 546 | **234,315 in 147 regions, 5.4% of all** |
+
+- **Countries:** 67 of the 70 without a cell had no recorded death in 37 years. Leaving them out
+  loses 14 deaths. But an analyst looking for The Gambia, Luxembourg or Singapore finds nothing,
+  and cannot tell "no row" from "no deaths".
+- **Regions:** this is where the loss is large. The largest are capitals (Kigali, Mogadishu,
+  Damascus, Brazzaville; Part 1). Today their deaths are counted in the neighbouring region whose
+  label the cell carries; the country total is unchanged.
+- The three regions of ours that are not in this build's list (Viet Nam's 3232, 3262 and 3265) each
+  lose their only cell under the corrected labels (read, views-datafactory).
+
+**Which places could get a forecast** depends on the shares (story 3): a place gets a forecast if it
+has a share of at least one delivered cell. A place none of whose territory lies in a delivered cell
+(an island outside PRIO-GRID's land, for example Puerto Rico; read, views-datafactory issue 668) can
+only ever have recorded deaths.
+
+### 4.2 Deaths that belong to no place
+
+380 recorded deaths lie in no GAUL country at all (state-based 260, one-sided 120; events at sea or
+outside GAUL's polygons; read from the build's `index.json`). No method can give them a country.
+They belong in the analyst's documentation as a number.
+
+### 4.3 The codes
+
+- **The key stays the GAUL country code.** It is unique and it is what both tables carry.
+- **ISO3 codes in GAUL:** four are shared by more than one country: xFR (five French islands), xUK
+  (Akrotiri and Dekelia), AUS (Australia and the Ashmore and Cartier Islands), PYF (French
+  Polynesia and Clipperton Island). Sixteen are placeholders starting with x, one of them `xxx`.
+- **Among the 202 countries served today** no ISO3 code is shared, and seven placeholders are
+  served: xAB, xAC, xAP, xHT, xIT, xJK, xMS.
+- **If every GAUL country is served** (story 6 decides), the shared codes arrive with it: a join on
+  ISO3 would then duplicate rows for those four codes. The analyst must be told to join on the GAUL
+  code, and which codes are placeholders.
+- The data dictionary today names three shared codes (AUS, PYF, xFR). xUK is missing.
+
+### 4.4 The world totals
+
+| | January 1990 to October 2026 |
+|---|---|
+| Months in which the event table and the delivered cells differ | 48 of 442 |
+| Net difference | 188 more deaths in the table |
+| Months in which the table has more, and fewer | 46, and 2 |
+| Largest difference in a month | +29, and -8 |
+| Deaths in no country (in neither) | 380 |
+
+- The table counts events that lie in GAUL's territory but outside the delivered cells (PRIO-GRID's
+  land leaves some out). Part of the difference may also be the five weeks between the two builds.
+- **What follows for the design:** the forecast's world is the sum of its cells, and will stay so,
+  because a forecast exists only for cells. The recorded world, counted from events, is slightly
+  larger. The two can be made to agree only by documenting the difference, not by forcing it: the
+  analyst is told that recorded totals include a few hundred deaths in places the forecast does not
+  cover, and how many.
