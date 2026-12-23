@@ -1,15 +1,21 @@
 """The served summaries of a forecast's draws (#204, data dictionary).
 
-For each row (one place and month), from its draws:
+For each row (one place and month), from its draws.
+
+**A draw counts as more than `c` deaths when it rounds to more than `c`: when it is at least
+`c + 0.5`** (#485). Draws are counts of deaths, but a delivered draw can be a fraction (a
+reconciled run scales its cells), and without this rule a draw of 0.001 would count as "a death".
+On whole-number draws the rule changes nothing. Only the counting rounds; every value averaged is
+the draw as delivered.
 
 - `n_draws`: how many draws are usable (finite numbers). Every other summary uses these only.
   A draw that is not a finite number is left out, never read as 0. Ingest refuses such draws
-  (`ingestion/plausibility.py`, C-72), so this is a second line, not the first.
-- `p_gt{c}`: the share of usable draws above `c`, for each threshold in
-  `schema.EXCEEDANCE_THRESHOLDS`.
+  (`ingestion/plausibility.py`), so this is a second line, not the first.
+- `p_gt{c}`: the share of usable draws that count as more than `c` deaths, for each threshold
+  in `schema.EXCEEDANCE_THRESHOLDS`.
 - `mean`: the average of the usable draws.
-- `mean_if_any`, `median_if_any`: the average and the middle value of the usable draws above 0;
-  empty when no draw is above 0.
+- `mean_if_any`, `median_if_any`: the average and the middle value of the usable draws that count
+  as at least one death; empty when no draw does.
 - `severe_scenario`: the average of the largest `ceil(SEVERE_TAIL x n_draws)` usable draws;
   empty below `SEVERE_MIN_DRAWS` usable draws, where it would be a single draw.
 
@@ -22,6 +28,9 @@ from __future__ import annotations
 import numpy as np
 
 from views_crafdapi.forecast.serialize import schema
+
+HALF_A_DEATH = 0.5
+"""A draw counts as more than `c` deaths from `c + HALF_A_DEATH` upwards: where it rounds to `c + 1`."""
 
 
 def summarize_draws(values) -> dict[str, np.ndarray]:
@@ -43,8 +52,8 @@ def summarize_draws(values) -> dict[str, np.ndarray]:
 
     out: dict[str, np.ndarray] = {}
     for c in schema.EXCEEDANCE_THRESHOLDS:
-        out[f"p_gt{c}"] = (ordered > c).sum(axis=1)          # NaN > c is False
-    n_any = out["p_gt0"].copy()                              # draws above 0: the last n_any usable
+        out[f"p_gt{c}"] = (ordered >= c + HALF_A_DEATH).sum(axis=1)   # NaN >= x is False
+    n_any = out["p_gt0"].copy()           # draws counting as a death: the last n_any usable
 
     # `running[r, i]` is the sum of row r's i + 1 smallest usable draws; `below(i)` the sum of
     # the i smallest (0 for i = 0).

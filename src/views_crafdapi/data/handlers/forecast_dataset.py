@@ -654,9 +654,10 @@ class ForecastDataset(_GridDataset):
 
         # Step 2: per month, per target — take that month's rows as a contiguous `(N, S)` block,
         # joint-sum it to the level, and summarise the result in ONE call. The joint sum runs in
-        # the views-frames leaf, which is float32: exact for whole-number draws while a unit's
-        # per-draw total stays below 2**24 (16,777,216 deaths), which delivered runs do
-        # (whole-number draws, largest cell draw 32,505; register C-374). Streaming per month
+        # the views-frames leaf, which is float32: exact only for whole-number draws while a
+        # unit's per-draw total stays below 2**24 (16,777,216 deaths). Delivered draws can be
+        # fractions (the run of 2026-12-01: 31 million of 597 million sampled draws, largest cell
+        # draw 438,251; #485), and then the sum carries float32 rounding. Streaming per month
         # holds one month of cells resident instead of the whole request (the cell path's
         # pattern, S6b-1 / #208). Groups are `(time, unit)` and a month is one time value, so no
         # group spans two months: the draws summed, their order, and the reduction are all

@@ -31,7 +31,11 @@ Bump this string when a re-baselining change reaches `main` (see ADR-023). Histo
   `map`, the HDIs and `bimodality_flag` removed; every summary on the usable (finite) draws only.
   The kept columns are value-for-value identical on the delivered run (grid level). Record:
   `reports/2026-11-21_summary_columns_rebaseline.md`.
+- v5 — a draw counts as more than `c` deaths from `c + 0.5` upwards (#485), in `p_gt{c}`,
+  `mean_if_any` and `median_if_any`. Delivered draws can be fractions; a draw of 0.001 counted as
+  "a death" before. `mean` and `severe_scenario` are unchanged. Record:
+  `reports/2026-12-23_fractional_draws_rebaseline.md`.
 """
 
-METHODOLOGY_VERSION = "crafdapi-methodology/4"
+METHODOLOGY_VERSION = "crafdapi-methodology/5"
 """Monotonic identifier for the published-forecast methodology (ADR-023)."""
