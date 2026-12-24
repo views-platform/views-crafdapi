@@ -32,7 +32,7 @@ from views_crafdapi.gate import Delivery, Gate, Report, Settings
 from views_crafdapi.gate.checks import ALL_CHECKS
 from views_crafdapi.gate.measurements import MeasurementStore, measure
 from views_crafdapi.managers import memory
-from views_crafdapi.managers.dataset_service import _served_entry
+from views_crafdapi.managers.dataset_service import _served_entry, _withdrawn_by_operator
 
 logger = logging.getLogger(__name__)
 
@@ -259,12 +259,21 @@ class ForecastLoader:
         and its recorded deaths; for refused recorded deaths beside the same forecast, the newest
         forecast with the kept recorded deaths. Returns True when something was handed over; the
         refusal of the newest delivery stays what /health reports, and it is judged again within
-        the hour."""
+        the hour.
+
+        A kept file the operator has withdrawn since (quarantined, or left off an active approval
+        list) is not used (#461): the kept copy must not undo a withdrawal. A withdrawn kept history
+        is not replaced here by the newest one: the forecast is served without recorded deaths
+        until the next judgement, within the hour."""
         key_hash = self._service.api_key_hash(self._key)
         newest_id = getattr(newest_forecast, "source_file_id", None)
         if newest_report.forecast_refused:
             kept = self._disk_cache.read(key_hash, "forecast", enforce_ttl=False, served=True)
             if kept is None or kept.get("file_id") == newest_id:
+                return False
+            if _withdrawn_by_operator(kept.get("file_id")):
+                logger.error("loader: the forecast kept as served, %s, is withdrawn; it is not served",
+                             kept.get("file_id"))
                 return False
             forecast, provenance = kept["dataset"], dict(kept.get("provenance") or {})
             entry = _served_entry(kept)
@@ -277,6 +286,10 @@ class ForecastLoader:
             provenance = dict(self._service.served_forecast_provenance() or {})
             entry = self._service.served_forecast_entry()
         kept_history = self._disk_cache.read(key_hash, "historical", enforce_ttl=False, served=True)
+        if kept_history is not None and _withdrawn_by_operator(kept_history.get("file_id")):
+            logger.error("loader: the recorded deaths kept as served, %s, are withdrawn; they are not "
+                         "served", kept_history.get("file_id"))
+            kept_history = None
         if kept_history is None and not newest_report.forecast_refused:
             return False
         history = kept_history["dataset"] if kept_history else None

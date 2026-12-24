@@ -383,14 +383,23 @@ refused delivery first (below), or expect 503 until a correct delivery arrives.
 While a delivery is refused, the disk holds two deliveries of each kind (about 29 GB each for a
 forecast at 1,024 draws, estimated). Check the free space before a release with `df -h /home`.
 
-To withdraw a delivery you do not want served for another reason, add its manifest id (in the log
-line `loader: store listing: newest forecast manifest <id>`) to the server's settings file, then
-restart:
+To withdraw a delivery you do not want served for another reason, put its id on the one line
+`APPWRITE_CRAFD_QUARANTINED_FILE_IDS` of the server's settings file, then restart. A forecast is
+withdrawn by its manifest id (in the log line `loader: store listing: newest forecast manifest
+<id>`), a recorded-deaths file by its store id. **Several ids go on that one line, separated by
+commas.** Do not add a second line: the service reads only the last line of a setting, so a second
+line silently undoes the first withdrawal.
 ```bash
-echo 'APPWRITE_CRAFD_QUARANTINED_FILE_IDS=<id>' | sudo tee -a /home/views-crafdapi-deploy/.env.crafdapi
+sudo grep APPWRITE_CRAFD_QUARANTINED_FILE_IDS /home/views-crafdapi-deploy/.env.crafdapi   # what is withdrawn now
+sudoedit /home/views-crafdapi-deploy/.env.crafdapi    # one line: APPWRITE_CRAFD_QUARANTINED_FILE_IDS=<id>,<id>
 sudo systemctl restart views-crafdapi
 ```
-Remove the line once a correct delivery is served.
+Remove an id once a correct delivery is served.
+
+A withdrawn delivery is never served again from the slot kept for restarts, nor from the ordinary
+cache when the store cannot be reached: the log says `the forecast kept as served, <id>, is
+withdrawn` or `the recorded deaths kept as served, <id>, are withdrawn`. Deleting the slot is not
+needed (#461).
 
 The gate keeps a small record of the newest three deliveries it served, in `cache/gate/` beside the
 disk cache, to compare the next delivery with. They can be deleted; the next delivery is then

@@ -105,9 +105,10 @@ def refuse_if_unauthorized(e: Exception) -> None:
 
 
 def _withdrawn_by_operator(file_id: Optional[str]) -> bool:
-    """Has the operator withdrawn this run with the rollback controls — quarantined it, or left it off
-    an active approval allowlist? Both are environment variables, so this needs no store and
-    holds even when the metadata store cannot be reached."""
+    """Has the operator withdrawn this file — a forecast run's manifest or a recorded-deaths file —
+    with the rollback controls: quarantined it, or left it off an active approval allowlist? Both
+    are environment variables, so this needs no store and holds even when the metadata store
+    cannot be reached."""
     approved = _get_approved_file_ids()
     return file_id in _get_quarantined_file_ids() or bool(approved and file_id not in approved)
 
@@ -726,14 +727,15 @@ class DatasetService:
           serve the cached WIRE run *unverified* — never drop a good entry because the store
           flickered — but within the two bounds the last-good fallback has: not withdrawn by the
           operator (the rollback controls, readable without the store) and positively within the freshness SLA
-          (#158). Historical entries are never manifest-checked and are unaffected.
+          (#158). Historical entries are never manifest-checked; they are served unless
+          withdrawn (#461).
         - a manifest is present (``wire_identity`` set): the entry must carry that exact fileId.
         - the lookup confirmed NO manifest (``wire_identity`` None, ``manifest_known`` True): a
           legacy/historical entry serves on TTL, but a stale WIRE entry is refused (§4.4:
           manifest gone/quarantined ⇒ do not keep serving the old run)."""
         if not manifest_known:
             if category != "forecast":       # historical is never manifest-checked
-                return True
+                return not _withdrawn_by_operator(cache.get("file_id"))
             return (not _withdrawn_by_operator(cache.get("file_id"))
                     and _within_sla(cache.get("provenance")))
         if wire_identity is not None:
@@ -748,9 +750,12 @@ class DatasetService:
         without this an entry was served until TTL even after a newer historical artifact was
         uploaded. Serve the entry only while it is still the newest historical file. ``latest_file_id``
         None (the lookup threw, or category is forecast) ⇒ do not drop the entry (non-blocking / not
-        our concern); otherwise the entry must carry the newest fileId."""
-        if category == "forecast" or latest_file_id is None:
+        our concern), unless the operator has withdrawn it (#461); otherwise the entry must carry
+        the newest fileId."""
+        if category == "forecast":
             return True
+        if latest_file_id is None:
+            return not _withdrawn_by_operator(cache.get("file_id"))
         return cache.get("file_id") == latest_file_id
 
     def _download_file_bytes(
