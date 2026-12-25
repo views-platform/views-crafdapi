@@ -441,3 +441,65 @@ def test_a_new_forecast_with_unreadable_recorded_deaths_is_served_without_them(t
     state["newest"], state["history"] = "C", "h_hole"
     assert service._loader.refresh()
     assert _served_run(service) == RUN_C and service._loader.served().history is None
+
+
+# --- #461: a withdrawn delivery is not served again from the copy kept for restarts -----------
+
+def test_after_a_restart_withdrawn_recorded_deaths_are_not_served_again(tmp_path, monkeypatch):
+    """#461. Run A and recorded deaths h1 are served and kept. The operator withdraws h1 and
+    restarts. The store then lists the file before it, h2, which the gate refuses. The kept copy
+    is h1, the withdrawn file: it must not come back. Run A is served without recorded deaths."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    cache, settings = tmp_path / "cache" / "datasets", _only("history_file_is_named_and_dated")
+    first = _start(cache, store, settings, real_history=True)
+    assert first._loader.served().history.source_file_id == "h1"
+
+    monkeypatch.setenv("APPWRITE_CRAFD_QUARANTINED_FILE_IDS", "h1")
+    state["history"] = "h2"   # stands in for the listing, which leaves h1 out (not run here)
+    restarted = _start(cache, store, settings, real_history=True)
+    served = restarted._loader.served()
+    assert served is not None and _served_run(restarted) == RUN_A
+    assert served.history is None, (
+        f"the withdrawn recorded deaths came back: {getattr(served.history, 'source_file_id', None)!r}")
+
+
+def test_after_a_restart_a_withdrawn_forecast_is_not_served_again(tmp_path, monkeypatch):
+    """#461. Run A is served and kept. The operator withdraws run A and restarts; the store lists
+    run B, which the gate refuses. The kept copy is run A, the withdrawn run: nothing is served."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A), "B": make_wire_run(run_id=RUN_B)})
+    cache, settings = tmp_path / "cache" / "datasets", _only_the_ensemble_check()
+    assert _served_run(_start(cache, store, settings)) == RUN_A
+
+    monkeypatch.setenv("APPWRITE_CRAFD_QUARANTINED_FILE_IDS", "mani_A")
+    state["newest"] = "B"
+    restarted = _start(cache, store, settings)
+    assert _served_run(restarted) is None, f"the withdrawn run came back: {_served_run(restarted)!r}"
+
+
+def test_after_a_restart_kept_recorded_deaths_off_the_approval_list_are_not_served(tmp_path, monkeypatch):
+    """#461. Withdrawal also works by an approval list: a file not on an active list may not be
+    served. The kept h1 is off the list, so it does not come back."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A)})
+    cache, settings = tmp_path / "cache" / "datasets", _only("history_file_is_named_and_dated")
+    _start(cache, store, settings, real_history=True)
+
+    monkeypatch.setenv("APPWRITE_CRAFD_APPROVED_FILE_IDS", "mani_A,h2")
+    state["history"] = "h2"
+    restarted = _start(cache, store, settings, real_history=True)
+    assert restarted._loader.served() is not None and restarted._loader.served().history is None
+
+
+def test_after_a_restart_a_refused_forecast_brings_back_the_kept_run_without_withdrawn_recorded_deaths(
+        tmp_path, monkeypatch):
+    """#461, the other branch: the newest forecast is refused, so the kept run A comes back; the
+    recorded deaths kept with it, h1, are withdrawn and must not come back with it."""
+    store, state = _store({"A": make_wire_run(run_id=RUN_A), "B": make_wire_run(run_id=RUN_B)})
+    cache, settings = tmp_path / "cache" / "datasets", _only_the_ensemble_check()
+    first = _start(cache, store, settings, real_history=True)
+    assert _served_run(first) == RUN_A and first._loader.served().history.source_file_id == "h1"
+
+    monkeypatch.setenv("APPWRITE_CRAFD_QUARANTINED_FILE_IDS", "h1")
+    state["newest"], state["history"] = "B", "h2"
+    restarted = _start(cache, store, settings, real_history=True)
+    assert _served_run(restarted) == RUN_A
+    assert restarted._loader.served().history is None
